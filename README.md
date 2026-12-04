@@ -97,6 +97,7 @@ Tune these Helm values for your environment:
 
 | Value | Default | Purpose |
 | --- | --- | --- |
+| `commonLabels` | `{}` | Labels added to every chart-managed resource and to pod templates (not selectors) |
 | `paths.containerVgpuMount` | `/usr/local/vgpu` | Mount path inside Pods; must match the DaemonSet install path and `ld.so.preload` |
 | `monitor.nodeSelector` | `nvidia.com/gpu.present: "true"` | Restricts the monitor DaemonSet to GPU nodes |
 | `monitor.runtimeClassName` | `""` | Set to `nvidia` if NVML needs the NVIDIA runtime handler |
