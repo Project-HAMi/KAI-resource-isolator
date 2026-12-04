@@ -3,6 +3,12 @@ nameOverride: ""
 fullnameOverride: ""
 namespaceOverride: ""
 
+## Labels added to every chart-managed resource and to pod templates.
+## Do not use selector keys (app.kubernetes.io/name, app.kubernetes.io/instance);
+## those stay on spec.selector.matchLabels so commonLabels can change without
+## recreating Deployments, DaemonSets, or Services.
+commonLabels: {}
+
 global:
   ## Overrides image-specific registries for all chart-managed images when set.
   imageRegistry: ""

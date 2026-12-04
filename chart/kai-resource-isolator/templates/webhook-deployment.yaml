@@ -18,6 +18,9 @@ spec:
         app.kubernetes.io/component: kai-webhook
         kai-resource-isolator.io/webhook: ignore
         {{- include "kai-resource-isolator.selectorLabels" . | nindent 8 }}
+        {{- with .Values.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
         {{- with .Values.webhook.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

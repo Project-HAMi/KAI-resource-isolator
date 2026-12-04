@@ -270,5 +270,119 @@ check_invariants 'podDisruptionBudget.maxUnavailable=150%' --set-string webhook.
 check_renders_only 'CI value set: chart defaults render'
 check_renders_only 'CI value set: optional values render' --set monitor.enabled=true,monitor.serviceMonitor.enabled=true,tls.certManager.enabled=true,tls.patch.enabled=false
 
+# has_line <file> <exact line> is true when the file contains that line.
+has_line() {
+	grep -Fqx "$2" "$1"
+}
+
+# show_only_render <template> <extra helm template args...> renders one
+# template into $rendered.
+show_only_render() {
+	template="$1"
+	shift
+	render --show-only "$template" "$@"
+}
+
+# check_common_labels_on_resource asserts resource metadata carries the
+# common label and spec.selector does not (selectors must stay stable).
+check_common_labels_on_resource() {
+	name="$1"
+	template="$2"
+	shift 2
+	show_only_render "$template" --set-json 'commonLabels={"team":"gpu"}' "$@"
+	if [ "$render_status" -ne 0 ]; then
+		fail "$name" "helm template exited $render_status"
+		render_error
+		return
+	fi
+	if ! has_line "$rendered" "    team: gpu"; then
+		fail "$name" "resource metadata is missing commonLabels team=gpu"
+		return
+	fi
+	if awk '
+		/^[[:space:]]+selector:[[:space:]]*$/ { in_sel = 1; next }
+		in_sel && /^[[:space:]]{0,2}[a-zA-Z]/ { in_sel = 0 }
+		in_sel && $0 ~ /^[[:space:]]+team:[[:space:]]*gpu[[:space:]]*$/ { found = 1 }
+		END { exit found ? 0 : 1 }
+	' "$rendered"; then
+		fail "$name" "commonLabels leaked into spec.selector"
+		return
+	fi
+	pass "$name"
+}
+
+# check_common_labels_on_pods asserts the pod template carries commonLabels
+# in addition to a workload-specific podLabel.
+check_common_labels_on_pods() {
+	name="webhook pod template has commonLabels and podLabels"
+	show_only_render templates/webhook-deployment.yaml \
+		--set-json 'commonLabels={"team":"gpu"}' \
+		--set-json 'webhook.podLabels={"sidecar.istio.io/inject":"false"}'
+	if [ "$render_status" -ne 0 ]; then
+		fail "$name" "helm template exited $render_status"
+		render_error
+		return
+	fi
+	if has_line "$rendered" "        team: gpu" &&
+		has_line "$rendered" "        sidecar.istio.io/inject: \"false\""; then
+		pass "$name"
+	else
+		fail "$name" "pod template is missing commonLabels and/or webhook.podLabels"
+	fi
+}
+
+# check_common_labels_on_jobs asserts Helm hook Jobs get commonLabels on the
+# Job and on the pod template.
+check_common_labels_on_jobs() {
+	name="admission Job metadata and pod template have commonLabels"
+	show_only_render templates/job-create-secret.yaml --set-json 'commonLabels={"team":"gpu"}'
+	if [ "$render_status" -ne 0 ]; then
+		fail "$name" "helm template exited $render_status"
+		render_error
+		return
+	fi
+	if has_line "$rendered" "    team: gpu" && has_line "$rendered" "        team: gpu"; then
+		pass "$name"
+	else
+		fail "$name" "Job metadata or pod template is missing commonLabels team=gpu"
+	fi
+}
+
+# check_common_labels_default asserts an unset map does not inject a null
+# commonLabels key or empty label block.
+check_common_labels_default() {
+	name="defaults do not render a team commonLabel"
+	render
+	if [ "$render_status" -ne 0 ]; then
+		fail "$name" "helm template exited $render_status"
+		render_error
+		return
+	fi
+	if grep -q 'team: gpu' "$rendered"; then
+		fail "$name" "unexpected team: gpu label with chart defaults"
+		return
+	fi
+	pass "$name"
+}
+
+check_common_labels_default
+check_common_labels_on_resource \
+	'webhook Deployment metadata has commonLabels, selector does not' \
+	templates/webhook-deployment.yaml
+check_common_labels_on_resource \
+	'libsync DaemonSet metadata has commonLabels, selector does not' \
+	templates/daemonset.yaml
+check_common_labels_on_resource \
+	'webhook Service metadata has commonLabels, selector does not' \
+	templates/webhook-service.yaml
+check_common_labels_on_resource \
+	'webhook PodDisruptionBudget metadata has commonLabels, selector does not' \
+	templates/webhook-pdb.yaml --set webhook.replicaCount=2
+check_common_labels_on_pods
+check_common_labels_on_jobs
+check_renders_only 'commonLabels render with optional values' \
+	--set-json 'commonLabels={"team":"gpu","env":"prod"}' \
+	--set monitor.enabled=true,monitor.serviceMonitor.enabled=true,tls.certManager.enabled=true,tls.patch.enabled=false
+
 printf '\n%d passed, %d failed\n' "$pass_count" "$fail_count"
 [ "$fail_count" -eq 0 ]

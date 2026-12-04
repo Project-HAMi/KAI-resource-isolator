@@ -31,6 +31,9 @@
 helm.sh/chart: {{ include "kai-resource-isolator.chart" . }}
 {{ include "kai-resource-isolator.selectorLabels" . }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- with .Values.commonLabels }}
+{{ toYaml . }}
+{{- end }}
 {{- end }}
 
 {{- define "kai-resource-isolator.selectorLabels" -}}
