@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,10 +33,13 @@ const (
 	gpuFractionKey              = "gpu-fraction"
 	gpuMemoryKey                = "gpu-memory"
 	gpuFractionContainerNameKey = "gpu-fraction-container-name" // KAI-scheduler annotation
-	envPodUID                   = "POD_UID"
-	envContainerName            = "CONTAINER_NAME"
-	envContainerVgpuMount       = "CONTAINER_VGPU_MOUNT"
-	vgpuLockPath                = "/tmp/vgpulock"
+	cgroupFallbackAnnotation = "kai-resource-isolator.io/cgroup-fallback"
+	envPodUID                = "POD_UID"
+	envContainerName         = "CONTAINER_NAME"
+	envContainerVgpuMount    = "CONTAINER_VGPU_MOUNT"
+	vgpuLockPath             = "/tmp/vgpulock"
+	ldPreloadMountPath       = "/etc/ld.so.preload"
+	ldPreloadSubPath         = "ld.so.preload"
 )
 
 func main() {
@@ -43,6 +47,8 @@ func main() {
 	keyFile := flag.String("tls-private-key-file", "/etc/tls/tls.key", "TLS private key")
 	listen := flag.String("listen", defaultListen, "Listen address")
 	containerMount := flag.String("container-vgpu-mount", getenv("CONTAINER_VGPU_MOUNT", "/usr/local/vgpu"), "Mount path inside the pod for the node vgpu directory (must match DaemonSet install path and ld.so.preload)")
+	cgroupMode := flag.Bool("cgroup-mode", getenvBool("CGROUP_MODE", true), "When true, do not mount /etc/ld.so.preload. When false, mount ld.so.preload so libvgpu.so is preloaded")
+	cgroupFallback := flag.Bool("cgroup-fallback", getenvBool("CGROUP_FALLBACK", true), "When cgroup-mode is true, set kai-resource-isolator.io/cgroup-fallback. true falls back to HAMi-core when the node driver cannot enforce NVIDIA cgroup memory limits; false makes the binder fail the pod. Ignored when cgroup-mode is false")
 	flag.Parse()
 
 	mux := http.NewServeMux()
@@ -51,7 +57,7 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("/mutate", func(w http.ResponseWriter, r *http.Request) {
-		handleMutate(w, r, *containerMount)
+		handleMutate(w, r, *containerMount, *cgroupMode, *cgroupFallback)
 	})
 
 	srv := &http.Server{
@@ -59,7 +65,7 @@ func main() {
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("webhook starting listen=%s containerVgpuMount=%s annotationKeys=%s|%s", *listen, *containerMount, gpuFractionKey, gpuMemoryKey)
+	log.Printf("webhook starting listen=%s containerVgpuMount=%s cgroupMode=%t cgroupFallback=%t annotationKeys=%s|%s", *listen, *containerMount, *cgroupMode, *cgroupFallback, gpuFractionKey, gpuMemoryKey)
 
 	if err := srv.ListenAndServeTLS(*certFile, *keyFile); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
@@ -74,7 +80,19 @@ func getenv(key, def string) string {
 	return def
 }
 
-func handleMutate(w http.ResponseWriter, r *http.Request, containerMount string) {
+func getenvBool(key string, def bool) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	parsed, err := strconv.ParseBool(v)
+	if err != nil {
+		return def
+	}
+	return parsed
+}
+
+func handleMutate(w http.ResponseWriter, r *http.Request, containerMount string, cgroupMode, cgroupFallback bool) {
 	if r.Method != http.MethodPost {
 		log.Printf("mutate reject: method=%s", r.Method)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -121,7 +139,7 @@ func handleMutate(w http.ResponseWriter, r *http.Request, containerMount string)
 		return
 	}
 
-	patch, err := buildJSONPatch(&pod, containerMount)
+	patch, err := buildJSONPatch(&pod, containerMount, cgroupMode, cgroupFallback)
 	if err != nil {
 		log.Printf("mutate uid=%s ns=%s pod=%s build patch failed: %v", review.Request.UID, pod.Namespace, pod.Name, err)
 		resp.Result = &metav1.Status{Message: err.Error(), Code: http.StatusInternalServerError}
@@ -157,7 +175,7 @@ func writeAdmission(w http.ResponseWriter, review *admissionv1.AdmissionReview, 
 	}
 }
 
-func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
+func buildJSONPatch(pod *corev1.Pod, containerMount string, cgroupMode, cgroupFallback bool) ([]byte, error) {
 	if !podNeedsInjection(pod) {
 		return nil, nil
 	}
@@ -209,8 +227,8 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	}
 	mountPreload := map[string]interface{}{
 		"name":      volumeName,
-		"mountPath": "/etc/ld.so.preload",
-		"subPath":   "ld.so.preload",
+		"mountPath": ldPreloadMountPath,
+		"subPath":   ldPreloadSubPath,
 		"readOnly":  true,
 	}
 	mountContainers := map[string]interface{}{
@@ -229,7 +247,9 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	if !hasMount(c, volumeName, containerMount, "") {
 		newMounts = append(newMounts, mountDir)
 	}
-	if !hasMount(c, volumeName, "/etc/ld.so.preload", "ld.so.preload") {
+	// cgroupMode leaves libvgpu unloaded. The driver enforces the memory cap.
+	// Otherwise mount the host ld.so.preload file, matching the main branch.
+	if !cgroupMode && !hasMount(c, volumeName, ldPreloadMountPath, ldPreloadSubPath) {
 		newMounts = append(newMounts, mountPreload)
 	}
 	if metricsEnabled {
@@ -261,6 +281,7 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	if metricsEnabled {
 		ops = appendMetricsEnvIfMissing(ops, specField, target.index, c, c.Name, containerMount)
 	}
+	ops = appendCgroupFallbackAnnotation(ops, pod, cgroupMode, cgroupFallback)
 
 	if len(ops) == 0 {
 		return nil, nil
@@ -356,6 +377,32 @@ func appendMetricsEnvIfMissing(ops []map[string]interface{}, containerField stri
 		})
 	}
 	return ops
+}
+
+func appendCgroupFallbackAnnotation(ops []map[string]interface{}, pod *corev1.Pod, cgroupMode, cgroupFallback bool) []map[string]interface{} {
+	if !cgroupMode {
+		return ops
+	}
+	if pod.Annotations != nil {
+		if _, exists := pod.Annotations[cgroupFallbackAnnotation]; exists {
+			return ops
+		}
+	}
+	value := strconv.FormatBool(cgroupFallback)
+	if len(pod.Annotations) == 0 {
+		return append(ops, map[string]interface{}{
+			"op":   "add",
+			"path": "/metadata/annotations",
+			"value": map[string]string{
+				cgroupFallbackAnnotation: value,
+			},
+		})
+	}
+	return append(ops, map[string]interface{}{
+		"op":    "add",
+		"path":  "/metadata/annotations/" + strings.ReplaceAll(cgroupFallbackAnnotation, "/", "~1"),
+		"value": value,
+	})
 }
 
 func podNeedsInjection(pod *corev1.Pod) bool {

@@ -20,6 +20,14 @@ paths:
   ## Path inside the container and on the host (same absolute path is required for ld.so.preload and device-plugin compatibility)
   containerVgpuMount: /usr/local/vgpu
 
+## cgroupMode selects how a fraction container enforces the GPU memory limit.
+## true leaves /etc/ld.so.preload unmounted and uses NVIDIA_GPU_MEMORY_LIMIT; false mounts {containerVgpuMount}/ld.so.preload so libvgpu.so is preloaded.
+cgroupMode: true
+
+## cgroupFallback is written as kai-resource-isolator.io/cgroup-fallback only when cgroupMode is true.
+## true falls back to HAMi-core when the driver is older than r615; false fails the bind instead.
+cgroupFallback: true
+
 librarySync:
   ## Node labels for GPU nodes (empty = all nodes)
   nodeSelector: {}

@@ -42,6 +42,8 @@ spec:
             - --listen=:8443
             - --tls-cert-file=/etc/tls/tls.crt
             - --tls-private-key-file=/etc/tls/tls.key
+            - --cgroup-mode={{ .Values.cgroupMode }}
+            - --cgroup-fallback={{ .Values.cgroupFallback }}
           env:
             - name: CONTAINER_VGPU_MOUNT
               value: {{ .Values.paths.containerVgpuMount | quote }}
