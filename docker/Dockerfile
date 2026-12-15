@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /webhook ./cmd/webhook
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /monitor ./cmd/monitor
 
 # Stage 3: Final image
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 RUN groupadd --system nonroot && useradd --system --gid nonroot --uid 65532 --no-create-home nonroot
 COPY --from=libvgpu-builder /build/libvgpu/build/libvgpu.so /artifacts/libvgpu.so
 COPY --from=go-builder /webhook /webhook
