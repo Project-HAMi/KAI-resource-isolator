@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   chart:
+    needs: docker
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -55,7 +56,6 @@ jobs:
           helm push "kai-resource-isolator-${CHART_VERSION}.tgz" oci://docker.io/projecthami
 
   docker:
-    needs: chart
     runs-on: ubuntu-latest
     permissions:
       contents: read
