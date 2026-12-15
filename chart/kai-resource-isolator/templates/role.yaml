@@ -2,7 +2,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "kai-resource-isolator.fullname" . }}-admission
+  name: {{ include "kai-resource-isolator.admission.fullname" . }}
   namespace: {{ include "kai-resource-isolator.namespace" . }}
   annotations:
     "helm.sh/hook": pre-install,pre-upgrade,post-install,post-upgrade

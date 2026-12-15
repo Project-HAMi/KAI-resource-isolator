@@ -306,6 +306,21 @@ check_servicemonitor() {
 	fi
 }
 
+# check_hook_names: the API server rejects a Job name over 63 characters, and
+# Helm runs the hooks in name order, so with a long release name the Jobs must be
+# shortened together with the ServiceAccount they need.
+check_hook_names() {
+	name='hook Job names fit and sort after their ServiceAccount'
+	render --set "fullnameOverride=$(printf '%063d' 0 | tr 0 a)"
+	sa="$(awk '/^---/ { on = 0 } /^kind: ServiceAccount$/ { on = 1 } on && /^  name: .*-admission$/ { print $2 }' "$rendered")"
+	jobs="$(awk '/^---/ { on = 0 } /^kind: Job$/ { on = 1 } on && /^  name: / { print $2; on = 0 }' "$rendered" | sort)"
+	if [ "$render_status" -eq 0 ] && [ -n "$sa" ] && [ "${#sa}" -le 56 ] && [ "$jobs" = "$(printf '%s-create\n%s-patch' "$sa" "$sa")" ]; then
+		pass "$name"
+	else
+		fail "$name" "ServiceAccount: $sa" "$jobs"
+	fi
+}
+
 # check_libsync_install runs the rendered libsync script against a scratch
 # tree: libvgpu.so must be replaced by rename (workloads keep the old inode
 # mapped), an empty ld.so.preload directory left by a pod that started before
@@ -347,6 +362,7 @@ check_single_pdb_default
 check_libsync_scope
 check_libsync_install
 check_certgen_image
+check_hook_names
 check_servicemonitor
 check_webhook_restricted
 check_monitor_unprivileged
