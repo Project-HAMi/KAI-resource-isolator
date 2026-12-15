@@ -142,16 +142,22 @@ type ContainerLister struct {
 
 // resyncInterval is the pod-informer resync period and the grace window before
 // deleting orphan cache dirs whose pod UID is gone. Override with HAMI_RESYNC_INTERVAL.
-var resyncInterval = 5 * time.Minute
+var resyncInterval = parseResyncInterval(os.Getenv("HAMI_RESYNC_INTERVAL"))
 
-func init() {
-	if os.Getenv("HAMI_RESYNC_INTERVAL") != "" {
-		if interval, err := time.ParseDuration(os.Getenv("HAMI_RESYNC_INTERVAL")); err == nil {
-			resyncInterval = interval
-		} else {
-			klog.Warningf("Invalid HAMI_RESYNC_INTERVAL value: %s, using default %v", os.Getenv("HAMI_RESYNC_INTERVAL"), resyncInterval)
-		}
+// parseResyncInterval falls back to the default for anything but a positive
+// duration: without a grace window, Update would delete the cache dir of a pod
+// that has started but is not in the informer yet.
+func parseResyncInterval(v string) time.Duration {
+	const def = 5 * time.Minute
+	if v == "" {
+		return def
 	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		klog.Warningf("Invalid HAMI_RESYNC_INTERVAL value: %s, using default %v", v, def)
+		return def
+	}
+	return d
 }
 
 // MountPath returns the vGPU mount root from CONTAINER_VGPU_MOUNT or HOOK_PATH.
