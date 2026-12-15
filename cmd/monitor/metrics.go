@@ -390,7 +390,7 @@ func (cc ClusterManagerCollector) collectPodAndContainerInfo(ch chan<- prometheu
 				for _, c := range podContainers {
 					if c.ContainerName == ctr.Name {
 						klog.V(5).Infof("Processing Container %s in Pod %s/%s", ctr.Name, pod.Namespace, pod.Name)
-						if err := cc.collectContainerMetrics(ch, pod, ctr, c, nowSec); err != nil {
+						if err := c.Read(func() error { return cc.collectContainerMetrics(ch, pod, ctr, c, nowSec) }); err != nil {
 							klog.Errorf("Failed to collect metrics for container %s in Pod %s/%s: %v", ctr.Name, pod.Namespace, pod.Name, err)
 						}
 						break

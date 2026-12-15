@@ -273,13 +273,74 @@ func TestLoadCacheFileUnknownVersion(t *testing.T) {
 	if err := os.WriteFile(path, buf, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	usage, err := loadCacheFile(path, info)
+	usage, err := loadCacheFile(path)
 	if usage != nil || err == nil || !strings.Contains(err.Error(), "version 2.0") {
 		t.Fatalf("loadCacheFile() = %v, %v; want unknown version 2.0 error", usage, err)
+	}
+}
+
+// A workload can truncate its own usage.cache after the monitor mapped it.
+// Reading it must return an error, not kill the monitor with SIGBUS, and the
+// next Update must reload the entry.
+func TestReadSurvivesTruncatedCache(t *testing.T) {
+	root := t.TempDir()
+	writeV1UsageCache(t, root, "uid-1_trainer", true)
+	lister := newTestLister(t, root, podWithUID("uid-1"))
+	if err := lister.Update(); err != nil {
+		t.Fatal(err)
+	}
+	usage := lister.containers["uid-1_trainer"]
+	if usage == nil {
+		t.Fatal("expected the cache to be mapped")
+	}
+	path := filepath.Join(root, "uid-1_trainer", usageCacheFileName)
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	err := usage.Read(func() error {
+		_ = usage.Info.DeviceNum()
+		return nil
+	})
+	if err == nil || !usage.faulted {
+		t.Fatalf("Read() on a truncated cache = %v, faulted=%v; want a fault error", err, usage.faulted)
+	}
+
+	writeV1UsageCache(t, root, "uid-1_trainer", true)
+	if err := lister.Update(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := lister.containers["uid-1_trainer"]
+	if reloaded == nil || reloaded == usage || reloaded.faulted {
+		t.Fatal("expected Update to reload the faulted cache")
+	}
+	if err := reloaded.Read(func() error { _ = reloaded.Info.DeviceNum(); return nil }); err != nil {
+		t.Fatalf("Read() after reload: %v", err)
+	}
+	lister.dropContainer("uid-1_trainer")
+}
+
+// A FIFO in place of usage.cache must be refused without blocking Update.
+func TestLoadCacheDirRejectsFIFO(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "uid-1_trainer")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, usageCacheFileName), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		usage, err := loadCacheDir(dir)
+		unmap(t, usage)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("loadCacheDir() on a FIFO = %v, want a not a regular file error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("loadCacheDir() blocked on a FIFO")
 	}
 }
 
