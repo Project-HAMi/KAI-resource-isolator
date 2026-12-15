@@ -6,9 +6,11 @@ SPDX-License-Identifier: Apache-2.0
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -21,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	listerscorev1 "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/klog/v2"
 )
 
 // validUUID is 40 chars, the length collectContainerMetrics keeps from the
@@ -406,4 +409,26 @@ func requireSingleSample(t *testing.T, families map[string][]sample, name string
 		t.Fatalf("metric %s has %d samples, want 1", name, len(samples))
 	}
 	return samples[0]
+}
+
+// Prometheus scrapes every node all day, so a healthy scrape must stay silent.
+func TestCollectLogsNothing(t *testing.T) {
+	var out bytes.Buffer
+	klog.LogToStderr(false)
+	klog.SetOutput(&out)
+	defer func() {
+		klog.Flush()
+		klog.SetOutput(os.Stderr)
+		klog.LogToStderr(true)
+	}()
+	reg := prometheus.NewRegistry()
+	NewClusterManager("vGPU", reg, &fakeSource{}, podLister(t), false)
+	gather(t, reg)
+	klog.Flush()
+	for _, line := range strings.Split(out.String(), "\n") {
+		// The test host has no NVML, which is logged.
+		if line != "" && !strings.Contains(strings.ToLower(line), "nvml") && !strings.Contains(line, "GPU info") {
+			t.Errorf("scrape logged %q", line)
+		}
+	}
 }
