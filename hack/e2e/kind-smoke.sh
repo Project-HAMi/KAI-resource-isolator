@@ -20,7 +20,7 @@
 #
 # What each check proves:
 #   a  libsync copies a non-empty libvgpu.so and a matching ld.so.preload into
-#      {hostInstallBase}/vgpu on the node, and the DaemonSet is Ready
+#      {containerVgpuMount} on the node, and the DaemonSet is Ready
 #   b  the MutatingWebhookConfiguration named <release>-mutating injects the three
 #      volumes, the three mounts, POD_UID/CONTAINER_NAME/CONTAINER_VGPU_MOUNT and
 #      an /etc/ld.so.preload referencing libvgpu.so into a gpu-fraction pod

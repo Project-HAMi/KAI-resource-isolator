@@ -79,12 +79,7 @@ type Spec struct {
 	sr *sharedRegionT
 }
 
-// DeviceMax returns the fixed device-slot capacity of the shared region.
-func (s Spec) DeviceMax() int {
-	return maxDevices
-}
-
-// DeviceNum returns the number of devices recorded in the shared region, clamped to DeviceMax.
+// DeviceNum returns the number of devices recorded in the shared region, clamped to maxDevices.
 func (s Spec) DeviceNum() int {
 	n := int(s.sr.num)
 	if n > maxDevices {
@@ -119,15 +114,6 @@ func (s Spec) DeviceMemoryBufferSize(idx int) uint64 {
 	v := uint64(0)
 	for _, p := range s.sr.procs {
 		v += p.used[idx].bufferSize
-	}
-	return v
-}
-
-// DeviceMemoryOffset returns total memory offset for device idx across all procs.
-func (s Spec) DeviceMemoryOffset(idx int) uint64 {
-	v := uint64(0)
-	for _, p := range s.sr.procs {
-		v += p.used[idx].offset
 	}
 	return v
 }
@@ -184,19 +170,4 @@ func CastSpec(data []byte) Spec {
 	return Spec{
 		sr: (*sharedRegionT)(unsafe.Pointer(&data[0])),
 	}
-}
-
-// GetPriority returns the shared-region task priority.
-func (s Spec) GetPriority() int {
-	return int(s.sr.priority)
-}
-
-// GetRecentKernel returns the recent-kernel flag from the shared region.
-func (s Spec) GetRecentKernel() int32 {
-	return s.sr.recentKernel
-}
-
-// GetUtilizationSwitch returns the utilization switch from the shared region.
-func (s Spec) GetUtilizationSwitch() int32 {
-	return s.sr.utilizationSwitch
 }

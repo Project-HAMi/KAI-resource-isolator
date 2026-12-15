@@ -67,21 +67,16 @@ type headerT struct {
 // Implementations are the v0/v1 Spec overlays; keep struct layouts byte-identical
 // to HAMi-core shared_region_t or mmap reads will be wrong.
 type UsageInfo interface {
-	DeviceMax() int
 	DeviceNum() int
 	DeviceMemoryContextSize(idx int) uint64
 	DeviceMemoryModuleSize(idx int) uint64
 	DeviceMemoryBufferSize(idx int) uint64
-	DeviceMemoryOffset(idx int) uint64
 	DeviceMemoryTotal(idx int) uint64
 	DeviceSmUtil(idx int) uint64
 	IsValidUUID(idx int) bool
 	DeviceUUID(idx int) string
 	DeviceMemoryLimit(idx int) uint64
 	LastKernelTime() int64
-	GetPriority() int
-	GetRecentKernel() int32
-	GetUtilizationSwitch() int32
 }
 
 // ContainerUsage is one container's mmap'd libvgpu cache.
@@ -207,11 +202,6 @@ func (l *ContainerLister) WithContainers(fn func(containers map[string]*Containe
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
 	fn(l.containers)
-}
-
-// Clientset returns the Kubernetes clientset used by the pod informer.
-func (l *ContainerLister) Clientset() *kubernetes.Clientset {
-	return l.clientset
 }
 
 // PodLister returns the node-scoped pod lister (spec.nodeName = NODE_NAME).

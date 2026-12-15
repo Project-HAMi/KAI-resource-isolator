@@ -52,8 +52,6 @@ spec:
           env:
             - name: CONTAINER_VGPU_MOUNT
               value: {{ .Values.paths.containerVgpuMount | quote }}
-            - name: HOST_VGPU_DIR
-              value: {{ .Values.paths.containerVgpuMount | quote }}
           ports:
             - name: https
               containerPort: 8443

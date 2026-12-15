@@ -50,21 +50,16 @@ type fakeUsage struct {
 	lastKernelTime int64
 }
 
-func (f *fakeUsage) DeviceMax() int                     { return 16 }
 func (f *fakeUsage) DeviceNum() int                     { return f.devices }
 func (f *fakeUsage) DeviceMemoryContextSize(int) uint64 { return f.contextSize }
 func (f *fakeUsage) DeviceMemoryModuleSize(int) uint64  { return f.moduleSize }
 func (f *fakeUsage) DeviceMemoryBufferSize(int) uint64  { return f.bufferSize }
-func (f *fakeUsage) DeviceMemoryOffset(int) uint64      { return 0 }
 func (f *fakeUsage) DeviceMemoryTotal(int) uint64       { return f.total }
 func (f *fakeUsage) DeviceSmUtil(int) uint64            { return f.smUtil }
 func (f *fakeUsage) IsValidUUID(int) bool               { return f.uuid != "" }
 func (f *fakeUsage) DeviceUUID(int) string              { return f.uuid }
 func (f *fakeUsage) DeviceMemoryLimit(int) uint64       { return f.limit }
 func (f *fakeUsage) LastKernelTime() int64              { return f.lastKernelTime }
-func (f *fakeUsage) GetPriority() int                   { return 0 }
-func (f *fakeUsage) GetRecentKernel() int32             { return 0 }
-func (f *fakeUsage) GetUtilizationSwitch() int32        { return 0 }
 
 // fakeSource is a containerSource backed by an in-memory map.
 type fakeSource struct {
