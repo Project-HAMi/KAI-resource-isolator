@@ -27,7 +27,7 @@ RELEASE="kai-resource-isolator"
 pass_count=0
 fail_count=0
 workdir="$(mktemp -d)"
-trap 'rm -rf "$workdir"' EXIT
+trap 'chmod -R u+rwx "$workdir" 2>/dev/null; rm -rf "$workdir"' EXIT
 rendered="$workdir/rendered.yaml"
 
 pass() {
@@ -284,9 +284,42 @@ check_webhook_restricted() {
 	fi
 }
 
+# check_libsync_install runs the rendered libsync script against a scratch
+# tree: libvgpu.so must be replaced by rename (workloads keep the old inode
+# mapped), and an empty ld.so.preload directory left by a pod that started
+# before libsync must become the file.
+check_libsync_install() {
+	name='libsync installs by rename and repairs an ld.so.preload directory'
+	render --show-only templates/daemonset.yaml
+	t="$workdir/libsync"
+	mkdir -p "$t/art" "$t/cfg" "$t/host/ld.so.preload" "$t/lock"
+	printf new >"$t/art/libvgpu.so"
+	printf '/usr/local/vgpu/libvgpu.so\n' >"$t/cfg/ld.so.preload"
+	printf old >"$t/host/libvgpu.so"
+	old_inode="$(ls -i "$t/host/libvgpu.so" | awk '{print $1}')"
+	awk '
+		/^[[:space:]]*- \|[[:space:]]*$/ { match($0, /^[[:space:]]*/); ind = RLENGTH + 2; on = 1; next }
+		on { match($0, /^[[:space:]]*/); if ($0 != "" && RLENGTH < ind) exit; print substr($0, ind + 1) }
+	' "$rendered" | sed -e "s#/host-vgpulock#$t/lock#g" -e "s#/host-vgpu#$t/host#g" \
+		-e "s#/artifacts/#$t/art/#g" -e "s#/config/#$t/cfg/#g" -e '/exec sleep infinity/d' >"$t/run.sh"
+	out="$(sh "$t/run.sh" 2>&1)" || {
+		fail "$name" "script failed: $out"
+		return
+	}
+	new_inode="$(ls -i "$t/host/libvgpu.so" | awk '{print $1}')"
+	if [ "$(cat "$t/host/libvgpu.so")" != new ] || [ "$new_inode" = "$old_inode" ]; then
+		fail "$name" "libvgpu.so was rewritten in place (inode $old_inode -> $new_inode)"
+	elif [ ! -f "$t/host/ld.so.preload" ] || ! cmp -s "$t/cfg/ld.so.preload" "$t/host/ld.so.preload"; then
+		fail "$name" "ld.so.preload is not the installed file: $(ls -ld "$t/host/ld.so.preload")"
+	else
+		pass "$name"
+	fi
+}
+
 check_no_pdb
 check_single_pdb_default
 check_libsync_scope
+check_libsync_install
 check_certgen_image
 check_webhook_restricted
 

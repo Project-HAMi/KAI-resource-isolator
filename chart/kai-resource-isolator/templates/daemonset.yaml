@@ -39,9 +39,18 @@ spec:
               set -e
               DST=/host-vgpu
               mkdir -p "${DST}/containers"
-              cp -f /artifacts/libvgpu.so "${DST}/libvgpu.so"
-              cp -f /config/ld.so.preload "${DST}/ld.so.preload"
-              chmod 0644 "${DST}/libvgpu.so" "${DST}/ld.so.preload"
+              # Install by rename: running workloads have libvgpu.so mapped,
+              # and rewriting it in place can crash them. A pod that started
+              # before libsync leaves an empty ld.so.preload directory behind
+              # (kubelet creates a missing subPath source), so replace it.
+              install_file() {
+                if [ -d "${DST}/$2" ]; then rmdir "${DST}/$2"; fi
+                cp "$1" "${DST}/$2.tmp"
+                chmod 0644 "${DST}/$2.tmp"
+                mv -f "${DST}/$2.tmp" "${DST}/$2"
+              }
+              install_file /artifacts/libvgpu.so libvgpu.so
+              install_file /config/ld.so.preload ld.so.preload
               # Workload containers are often non-root; libvgpu must be able to
               # create ${DST}/containers/${POD_UID}_${CONTAINER_NAME} itself,
               # otherwise it logs "Fail to create synthesized container dir ...
