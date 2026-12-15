@@ -76,15 +76,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- include "kai-resource-isolator.renderImage" (dict "registry" $reg "repository" $img.repository "tag" $img.tag) -}}
 {{- end }}
 
-{{- define "kai-resource-isolator.patch.imageLegacy" -}}
+{{- define "kai-resource-isolator.patch.image" -}}
 {{- $img := .Values.tls.patch.image -}}
-{{- $global := .Values.global.imageRegistry -}}
-{{- $reg := default $img.registry $global -}}
-{{- include "kai-resource-isolator.renderImage" (dict "registry" $reg "repository" $img.repository "tag" $img.tag) -}}
-{{- end }}
-
-{{- define "kai-resource-isolator.patch.imageNew" -}}
-{{- $img := .Values.tls.patch.imageNew -}}
 {{- $global := .Values.global.imageRegistry -}}
 {{- $reg := default $img.registry $global -}}
 {{- include "kai-resource-isolator.renderImage" (dict "registry" $reg "repository" $img.repository "tag" $img.tag) -}}
