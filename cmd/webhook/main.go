@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -221,18 +222,29 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	metricsEnabled := specField == "containers"
 	containersMountPath := path.Join(containerMount, "containers")
 
+	vols := []corev1.Volume{hostPathVolume(volumeName, containerMount)}
+	mounts := []corev1.VolumeMount{
+		{Name: volumeName, MountPath: containerMount, ReadOnly: true},
+		{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true},
+	}
+	if metricsEnabled {
+		vols = append(vols, hostPathVolume(volumeNameContainers, containersMountPath), hostPathVolume(volumeNameVgpulock, vgpuLockPath))
+		mounts = append(mounts,
+			corev1.VolumeMount{Name: volumeNameContainers, MountPath: containersMountPath},
+			corev1.VolumeMount{Name: volumeNameVgpulock, MountPath: vgpuLockPath},
+		)
+	}
+	c := target.container
+	if err := checkReservedNames(pod, c, vols, mounts); err != nil {
+		return nil, err
+	}
+
 	var ops []map[string]interface{}
 
 	var newVols []interface{}
-	if !hasVolume(pod, volumeName) {
-		newVols = append(newVols, hostPathVolume(volumeName, containerMount))
-	}
-	if metricsEnabled {
-		if !hasVolume(pod, volumeNameContainers) {
-			newVols = append(newVols, hostPathVolume(volumeNameContainers, containersMountPath))
-		}
-		if !hasVolume(pod, volumeNameVgpulock) {
-			newVols = append(newVols, hostPathVolume(volumeNameVgpulock, vgpuLockPath))
+	for _, v := range vols {
+		if !hasVolume(pod, v) {
+			newVols = append(newVols, v)
 		}
 	}
 	if len(newVols) > 0 {
@@ -253,42 +265,10 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 		}
 	}
 
-	mountDir := map[string]interface{}{
-		"name":      volumeName,
-		"mountPath": containerMount,
-		"readOnly":  true,
-	}
-	mountPreload := map[string]interface{}{
-		"name":      volumeName,
-		"mountPath": "/etc/ld.so.preload",
-		"subPath":   "ld.so.preload",
-		"readOnly":  true,
-	}
-	mountContainers := map[string]interface{}{
-		"name":      volumeNameContainers,
-		"mountPath": containersMountPath,
-		"readOnly":  false,
-	}
-	mountVgpulock := map[string]interface{}{
-		"name":      volumeNameVgpulock,
-		"mountPath": vgpuLockPath,
-		"readOnly":  false,
-	}
-
-	c := target.container
 	var newMounts []interface{}
-	if !hasMount(c, volumeName, containerMount, "") {
-		newMounts = append(newMounts, mountDir)
-	}
-	if !hasMount(c, volumeName, "/etc/ld.so.preload", "ld.so.preload") {
-		newMounts = append(newMounts, mountPreload)
-	}
-	if metricsEnabled {
-		if !hasMount(c, volumeNameContainers, containersMountPath, "") {
-			newMounts = append(newMounts, mountContainers)
-		}
-		if !hasMount(c, volumeNameVgpulock, vgpuLockPath, "") {
-			newMounts = append(newMounts, mountVgpulock)
+	for _, m := range mounts {
+		if !hasMount(c, m) {
+			newMounts = append(newMounts, m)
 		}
 	}
 	if len(newMounts) > 0 {
@@ -352,14 +332,50 @@ func fractionContainer(pod *corev1.Pod) (ref containerRef, specField string, err
 	return containerRef{}, "", fmt.Errorf("container with name %s not found for fraction request", name)
 }
 
-func hostPathVolume(name, hostPath string) map[string]interface{} {
-	return map[string]interface{}{
-		"name": name,
-		"hostPath": map[string]interface{}{
-			"path": hostPath,
-			"type": string(corev1.HostPathDirectoryOrCreate),
-		},
+func hostPathVolume(name, hostPath string) corev1.Volume {
+	t := corev1.HostPathDirectoryOrCreate
+	return corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: hostPath, Type: &t}}}
+}
+
+// checkReservedNames rejects a pod that already uses the names of the volumes
+// the webhook injects, unless it is exactly what the webhook would add. Mount
+// validation runs after mutation, so a container that mounts an injected
+// volume by name would otherwise get the host directory, writable, and a pod
+// volume of that name would replace the host directory for the preload.
+func checkReservedNames(pod *corev1.Pod, target *corev1.Container, vols []corev1.Volume, mounts []corev1.VolumeMount) error {
+	for _, v := range pod.Spec.Volumes {
+		if isReservedName(v.Name) && !slices.ContainsFunc(vols, func(w corev1.Volume) bool { return reflect.DeepEqual(v, w) }) {
+			return fmt.Errorf("volume %s is reserved for kai-resource-isolator", v.Name)
+		}
 	}
+	check := func(c *corev1.Container) error {
+		for _, m := range c.VolumeMounts {
+			if isReservedName(m.Name) && (c != target || !slices.Contains(mounts, m)) {
+				return fmt.Errorf("container %s mounts %s, which is reserved for kai-resource-isolator", c.Name, m.Name)
+			}
+		}
+		return nil
+	}
+	for i := range pod.Spec.InitContainers {
+		if err := check(&pod.Spec.InitContainers[i]); err != nil {
+			return err
+		}
+	}
+	for i := range pod.Spec.Containers {
+		if err := check(&pod.Spec.Containers[i]); err != nil {
+			return err
+		}
+	}
+	for i := range pod.Spec.EphemeralContainers {
+		if err := check((*corev1.Container)(&pod.Spec.EphemeralContainers[i].EphemeralContainerCommon)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isReservedName(name string) bool {
+	return name == volumeName || name == volumeNameContainers || name == volumeNameVgpulock
 }
 
 // appendMetricsEnv sets the variables libvgpu builds its shared-region path
@@ -435,20 +451,10 @@ func podNeedsInjection(pod *corev1.Pod) bool {
 	return hasFraction || hasMemory
 }
 
-func hasVolume(pod *corev1.Pod, name string) bool {
-	for _, v := range pod.Spec.Volumes {
-		if v.Name == name {
-			return true
-		}
-	}
-	return false
+func hasVolume(pod *corev1.Pod, v corev1.Volume) bool {
+	return slices.ContainsFunc(pod.Spec.Volumes, func(w corev1.Volume) bool { return reflect.DeepEqual(v, w) })
 }
 
-func hasMount(c *corev1.Container, volName, mountPath, subPath string) bool {
-	for _, m := range c.VolumeMounts {
-		if m.Name == volName && m.MountPath == mountPath && m.SubPath == subPath {
-			return true
-		}
-	}
-	return false
+func hasMount(c *corev1.Container, m corev1.VolumeMount) bool {
+	return slices.Contains(c.VolumeMounts, m)
 }
