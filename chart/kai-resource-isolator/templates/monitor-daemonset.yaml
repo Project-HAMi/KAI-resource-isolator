@@ -72,7 +72,7 @@ spec:
               port: metrics
             initialDelaySeconds: 5
             periodSeconds: 10
-          # root only to read and reclaim the cache dirs workloads create in
+          # root only to read and reclaim the per-container cache dirs in
           # the sticky containers dir; NVML comes through the NVIDIA runtime.
           securityContext:
             runAsUser: 0

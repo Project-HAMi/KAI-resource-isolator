@@ -19,7 +19,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-const testMountPath = "/usr/local/vgpu"
+const (
+	testMountPath = "/usr/local/vgpu"
+	testCacheFile = testMountPath + "/containers/usage.cache"
+)
 
 type patchOp struct {
 	Op    string          `json:"op"`
@@ -168,8 +171,8 @@ func TestBuildJSONPatch_SingleContainer(t *testing.T) {
 	if err := json.Unmarshal(envOps[0].Value, &envs); err != nil {
 		t.Fatalf("failed to decode env value: %v", err)
 	}
-	if len(envs) != 3 {
-		t.Errorf("expected 3 metrics env vars, got %d", len(envs))
+	if len(envs) != 4 {
+		t.Errorf("expected 4 metrics env vars, got %d", len(envs))
 	}
 	if len(ops) != 3 {
 		t.Errorf("expected 3 ops total (volumes, mounts, env), got %d: %s", len(ops), patch)
@@ -377,6 +380,9 @@ func TestBuildJSONPatch_RejectsReservedNames(t *testing.T) {
 		}, nil)},
 		{"init container mounts the containers volume", makePod(annotations, []corev1.Container{{Name: "main"}},
 			[]corev1.Container{{Name: "init", VolumeMounts: []corev1.VolumeMount{{Name: volumeNameContainers, MountPath: "/all"}}}})},
+		{"fraction container mounts the whole containers dir", makePod(annotations, []corev1.Container{
+			{Name: "main", VolumeMounts: []corev1.VolumeMount{{Name: volumeNameContainers, MountPath: testMountPath + "/containers"}}},
+		}, nil)},
 		{"fraction container mounts the vgpu dir writable", makePod(annotations, []corev1.Container{
 			{Name: "main", VolumeMounts: []corev1.VolumeMount{{Name: volumeName, MountPath: testMountPath}}},
 		}, nil)},
@@ -400,11 +406,12 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 				{Name: envPodUID, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "metadata.uid"}}},
 				{Name: envContainerName, Value: "main"},
 				{Name: envContainerVgpuMount, Value: testMountPath},
+				{Name: envSharedCache, Value: testCacheFile},
 			},
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: volumeName, MountPath: testMountPath, ReadOnly: true},
 				{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true},
-				{Name: volumeNameContainers, MountPath: testMountPath + "/containers"},
+				{Name: volumeNameContainers, MountPath: testMountPath + "/containers", SubPathExpr: "$(POD_UID)_$(CONTAINER_NAME)"},
 				{Name: volumeNameVgpulock, MountPath: vgpuLockPath},
 			},
 		}},
@@ -473,8 +480,11 @@ func TestBuildJSONPatch_OverridesCachePathEnv(t *testing.T) {
 	for _, e := range applyPatch(t, pod, patch).Spec.Containers[0].Env {
 		got[e.Name] = append(got[e.Name], e)
 	}
-	if len(got["KEEP"]) != 1 || len(got[envSharedCache]) != 0 {
-		t.Errorf("unrelated env must stay and %s must go: %+v", envSharedCache, got)
+	if len(got["KEEP"]) != 1 {
+		t.Errorf("unrelated env must stay: %+v", got)
+	}
+	if c := got[envSharedCache]; len(c) != 1 || c[0].Value != testCacheFile {
+		t.Errorf("%s = %+v, want %s", envSharedCache, c, testCacheFile)
 	}
 	uid := got[envPodUID]
 	if len(uid) != 1 || uid[0].ValueFrom == nil || uid[0].ValueFrom.FieldRef.FieldPath != "metadata.uid" {
@@ -540,7 +550,7 @@ func TestBuildJSONPatch_GpuMemoryAnnotation(t *testing.T) {
 	s := string(patch)
 	assertContains(t, s, envPodUID)
 	assertContains(t, s, volumeNameContainers)
-	assertNotContains(t, s, "CUDA_DEVICE_MEMORY_SHARED_CACHE")
+	assertContains(t, s, envSharedCache)
 }
 
 func TestBuildJSONPatch_MountValues(t *testing.T) {
@@ -601,8 +611,8 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if preload.MountPath != "/etc/ld.so.preload" || preload.SubPath != "ld.so.preload" || !preload.ReadOnly {
 		t.Errorf("preload mount = %+v, want /etc/ld.so.preload subPath=ld.so.preload readOnly=true", preload)
 	}
-	if containers.MountPath != testMountPath+"/containers" || containers.ReadOnly {
-		t.Errorf("containers mount = %+v", containers)
+	if containers.MountPath != testMountPath+"/containers" || containers.SubPathExpr != "$(POD_UID)_$(CONTAINER_NAME)" || containers.ReadOnly {
+		t.Errorf("containers mount = %+v, want only the container's own directory", containers)
 	}
 	if lock.MountPath != vgpuLockPath || lock.ReadOnly {
 		t.Errorf("vgpulock mount = %+v", lock)
@@ -616,8 +626,8 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if err := json.Unmarshal(envOps[0].Value, &envs); err != nil {
 		t.Fatalf("failed to decode env value: %v", err)
 	}
-	if len(envs) != 3 {
-		t.Fatalf("expected 3 env vars, got %d", len(envs))
+	if len(envs) != 4 {
+		t.Fatalf("expected 4 env vars, got %d", len(envs))
 	}
 	if envs[0].Name != envPodUID || envs[0].ValueFrom == nil || envs[0].ValueFrom.FieldRef == nil || envs[0].ValueFrom.FieldRef.FieldPath != "metadata.uid" {
 		t.Errorf("POD_UID env = %+v", envs[0])
@@ -627,6 +637,9 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	}
 	if envs[2].Name != envContainerVgpuMount || envs[2].Value != testMountPath {
 		t.Errorf("CONTAINER_VGPU_MOUNT env = %+v", envs[2])
+	}
+	if envs[3].Name != envSharedCache || envs[3].Value != testCacheFile {
+		t.Errorf("CUDA_DEVICE_MEMORY_SHARED_CACHE env = %+v", envs[3])
 	}
 }
 
@@ -660,13 +673,6 @@ func assertContains(t *testing.T, s, substr string) {
 	t.Helper()
 	if !strings.Contains(s, substr) {
 		t.Fatalf("patch missing %q:\n%s", substr, s)
-	}
-}
-
-func assertNotContains(t *testing.T, s, substr string) {
-	t.Helper()
-	if strings.Contains(s, substr) {
-		t.Fatalf("patch should not contain %q:\n%s", substr, s)
 	}
 }
 

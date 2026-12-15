@@ -39,6 +39,14 @@ spec:
               set -e
               DST=/host-vgpu
               mkdir -p "${DST}/containers"
+              # Workload containers are often non-root. kubelet creates
+              # ${DST}/containers/${POD_UID}_${CONTAINER_NAME} for them with the
+              # permission bits of the containers dir, and libvgpu exits when it
+              # cannot create usage.cache in it. So open the dir before the
+              # preload is installed, and repair the ones kubelet created
+              # before that, e.g. on a node still set up by an older libsync.
+              chmod 1777 "${DST}/containers" /host-vgpulock
+              find "${DST}/containers" -mindepth 1 -maxdepth 1 -type d ! -perm -0777 -exec chmod 0777 {} +
               # Install by rename: running workloads have libvgpu.so mapped,
               # and rewriting it in place can crash them. A pod that started
               # before libsync leaves an empty ld.so.preload directory behind
@@ -51,12 +59,6 @@ spec:
               }
               install_file /artifacts/libvgpu.so libvgpu.so
               install_file /config/ld.so.preload ld.so.preload
-              # Workload containers are often non-root; libvgpu must be able to
-              # create ${DST}/containers/${POD_UID}_${CONTAINER_NAME} itself,
-              # otherwise it logs "Fail to create synthesized container dir ...
-              # errno=13" and falls back to the container-local
-              # /tmp/cudevshr.cache, which kai-vgpu-monitor never sees.
-              chmod 1777 "${DST}/containers" /host-vgpulock
               echo "HAMi lib sync installed under ${DST}"
               exec sleep infinity
           securityContext:
