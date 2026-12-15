@@ -523,8 +523,8 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 		t.Fatalf("expected 4 mounts in combined op, got %d", len(mounts))
 	}
 	dir, preload, containers, lock := mounts[0], mounts[1], mounts[2], mounts[3]
-	if dir.MountPath != testMountPath || dir.ReadOnly {
-		t.Errorf("dir mount = %+v, want mountPath %q readOnly=false", dir, testMountPath)
+	if dir.MountPath != testMountPath || !dir.ReadOnly {
+		t.Errorf("dir mount = %+v, want mountPath %q readOnly=true", dir, testMountPath)
 	}
 	if preload.MountPath != "/etc/ld.so.preload" || preload.SubPath != "ld.so.preload" || !preload.ReadOnly {
 		t.Errorf("preload mount = %+v, want /etc/ld.so.preload subPath=ld.so.preload readOnly=true", preload)

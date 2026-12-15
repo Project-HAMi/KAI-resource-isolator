@@ -205,7 +205,7 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	mountDir := map[string]interface{}{
 		"name":      volumeName,
 		"mountPath": containerMount,
-		"readOnly":  false,
+		"readOnly":  true,
 	}
 	mountPreload := map[string]interface{}{
 		"name":      volumeName,
