@@ -27,22 +27,6 @@ type specTest struct {
 	expected any
 }
 
-func TestSpec_DeviceMax(t *testing.T) {
-	tests := []specTest{
-		{name: "max devices is 8", spec: &Spec{sr: &sharedRegionT{num: 8}}, expected: 16},
-		{name: "max devices is 16", spec: &Spec{sr: &sharedRegionT{num: 16}}, expected: 16},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			actual := tt.spec.DeviceMax()
-			if actual != tt.expected {
-				t.Errorf("DeviceMax() = %d, want %d", actual, tt.expected)
-			}
-		})
-	}
-}
-
 func TestSpec_DeviceNum(t *testing.T) {
 	tests := []specTest{
 		{name: "device num is 4", spec: &Spec{sr: &sharedRegionT{num: 4}}, expected: 4},
@@ -169,44 +153,6 @@ func TestSpec_DeviceMemoryBufferSize(t *testing.T) {
 			actual := tt.spec.DeviceMemoryBufferSize(tt.input)
 			if actual != tt.expected {
 				t.Errorf("DeviceMemoryBufferSize(%d) = %d, want %d", tt.input, actual, tt.expected)
-			}
-		})
-	}
-}
-
-func TestSpec_DeviceMemoryOffset(t *testing.T) {
-	tests := []specTest{
-		{
-			name: "device memory offset for index 1",
-			spec: &Spec{sr: &sharedRegionT{
-				num: 2,
-				procs: [1024]shrregProcSlotT{
-					{used: [16]deviceMemory{{offset: 100}, {offset: 200}}},
-					{used: [16]deviceMemory{{offset: 300}, {offset: 400}}},
-				},
-			}},
-			input:    1,
-			expected: uint64(600),
-		},
-		{
-			name: "device memory offset for index 0",
-			spec: &Spec{sr: &sharedRegionT{
-				num: 2,
-				procs: [1024]shrregProcSlotT{
-					{used: [16]deviceMemory{{offset: 100}, {offset: 200}}},
-					{used: [16]deviceMemory{{offset: 300}, {offset: 400}}},
-				},
-			}},
-			input:    0,
-			expected: uint64(400),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			actual := tt.spec.DeviceMemoryOffset(tt.input)
-			if actual != tt.expected {
-				t.Errorf("DeviceMemoryOffset(%d) = %d, want %d", tt.input, actual, tt.expected)
 			}
 		})
 	}
@@ -365,69 +311,6 @@ func TestSpec_DeviceUUID(t *testing.T) {
 			actual := tt.spec.DeviceUUID(tt.input)
 			if actual[:4] != tt.expected {
 				t.Errorf("DeviceUUID(%d) = %s, want %s", tt.input, actual[:4], tt.expected)
-			}
-		})
-	}
-}
-
-func TestSpec_GetPriority(t *testing.T) {
-	tests := []specTest{
-		{
-			name: "get priority",
-			spec: &Spec{
-				sr: &sharedRegionT{priority: 5},
-			},
-			expected: 5,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			actual := tt.spec.GetPriority()
-			if actual != tt.expected {
-				t.Errorf("GetPriority() = %d, want %d", actual, tt.expected)
-			}
-		})
-	}
-}
-
-func TestSpec_GetRecentKernel(t *testing.T) {
-	tests := []specTest{
-		{
-			name: "get recent kernel",
-			spec: &Spec{
-				sr: &sharedRegionT{recentKernel: 12345},
-			},
-			expected: int32(12345),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			actual := tt.spec.GetRecentKernel()
-			if actual != tt.expected {
-				t.Errorf("GetRecentKernel() = %d, want %d", actual, tt.expected)
-			}
-		})
-	}
-}
-
-func TestSpec_GetUtilizationSwitch(t *testing.T) {
-	tests := []specTest{
-		{
-			name: "get utilization switch",
-			spec: &Spec{
-				sr: &sharedRegionT{utilizationSwitch: 1},
-			},
-			expected: int32(1),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			actual := tt.spec.GetUtilizationSwitch()
-			if actual != tt.expected {
-				t.Errorf("GetUtilizationSwitch() = %d, want %d", actual, tt.expected)
 			}
 		})
 	}

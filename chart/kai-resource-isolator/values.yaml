@@ -15,8 +15,6 @@ image:
   pullPolicy: IfNotPresent
 
 paths:
-  ## Host directory base; the chart installs libraries under {hostInstallBase}/vgpu/
-  hostInstallBase: /usr/local
   ## Path inside the container and on the host (same absolute path is required for ld.so.preload and device-plugin compatibility)
   containerVgpuMount: /usr/local/vgpu
 
