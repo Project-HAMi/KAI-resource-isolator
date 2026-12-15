@@ -3,10 +3,11 @@ nameOverride: ""
 fullnameOverride: ""
 namespaceOverride: ""
 
-## Labels added to every chart-managed resource and to pod templates.
-## Do not use selector keys (app.kubernetes.io/name, app.kubernetes.io/instance);
-## those stay on spec.selector.matchLabels so commonLabels can change without
-## recreating Deployments, DaemonSets, or Services.
+## Labels added to every chart-managed resource and to pod templates, never
+## to selectors, so they can change without recreating workloads. A podLabels or
+## service label with the same key wins; keys the chart sets itself
+## (app.kubernetes.io/*, helm.sh/chart, kai-resource-isolator.io/webhook) are
+## ignored.
 commonLabels: {}
 
 global:

@@ -15,8 +15,8 @@ spec:
       labels:
         kai-resource-isolator.io/webhook: ignore
         {{- include "kai-resource-isolator.selectorLabels" . | nindent 8 }}
-        {{- with .Values.commonLabels }}
-        {{- toYaml . | nindent 8 }}
+        {{- with include "kai-resource-isolator.userLabels" (list . dict) }}
+        {{- . | nindent 8 }}
         {{- end }}
     spec:
       {{- include "kai-resource-isolator.pullSecrets" . | nindent 6 }}

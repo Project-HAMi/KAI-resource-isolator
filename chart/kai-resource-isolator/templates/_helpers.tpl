@@ -27,13 +27,30 @@
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" -}}
 {{- end }}
 
-{{- define "kai-resource-isolator.labels" -}}
+{{- define "kai-resource-isolator.baseLabels" -}}
 helm.sh/chart: {{ include "kai-resource-isolator.chart" . }}
 {{ include "kai-resource-isolator.selectorLabels" . }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-{{- with .Values.commonLabels }}
-{{ toYaml . }}
 {{- end }}
+
+{{- define "kai-resource-isolator.labels" -}}
+{{ include "kai-resource-isolator.baseLabels" . }}
+{{- with include "kai-resource-isolator.userLabels" (list . dict) }}
+{{ . }}
+{{- end }}
+{{- end }}
+
+{{/*
+userLabels takes (list $ $extra) and renders $extra merged over commonLabels,
+so a key set in both appears once with the $extra value. Keys the chart sets
+itself are dropped: a second copy would make the manifest invalid, and the
+selector and webhook-ignore labels must keep their values.
+*/}}
+{{- define "kai-resource-isolator.userLabels" -}}
+{{- $ctx := index . 0 -}}
+{{- $labels := merge (deepCopy (index . 1 | default dict)) ($ctx.Values.commonLabels | default dict) -}}
+{{- $labels = omit $labels "helm.sh/chart" "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/managed-by" "app.kubernetes.io/component" "kai-resource-isolator.io/webhook" -}}
+{{- with $labels }}{{ toYaml . }}{{ end -}}
 {{- end }}
 
 {{- define "kai-resource-isolator.selectorLabels" -}}

@@ -365,7 +365,44 @@ check_common_labels_default() {
 	pass "$name"
 }
 
+# check_common_labels_no_duplicates asserts a key set in commonLabels and in a
+# component's own labels renders once, with the component value, and that
+# commonLabels cannot repeat or change a label the chart sets itself.
+check_common_labels_no_duplicates() {
+	name="commonLabels never repeat a label key"
+	render --set monitor.enabled=true,monitor.serviceMonitor.enabled=true \
+		--set-json 'commonLabels={"team":"gpu","app.kubernetes.io/name":"x","kai-resource-isolator.io/webhook":"x"}' \
+		--set-json 'webhook.podLabels={"team":"web"}' \
+		--set-json 'monitor.service.labels={"team":"svc"}'
+	if [ "$render_status" -ne 0 ]; then
+		fail "$name" "helm template exited $render_status"
+		render_error
+		return
+	fi
+	dups=$(awk '
+		/^---/ { delete seen; next }
+		/^[[:space:]]*labels:[[:space:]]*$/ { in_l = 1; ind = -1; delete seen; next }
+		in_l {
+			match($0, /^ */)
+			if (ind < 0) ind = RLENGTH
+			if (RLENGTH != ind || $0 !~ /:/) { in_l = 0; next }
+			k = $1
+			if (seen[k]++) print k
+		}
+	' "$rendered")
+	if [ -n "$dups" ]; then
+		fail "$name" "repeated keys:" $dups
+	elif ! has_line "$rendered" "        team: web" || ! has_line "$rendered" "    team: svc"; then
+		fail "$name" "component labels must win over commonLabels"
+	elif grep -q 'app.kubernetes.io/name: x\|kai-resource-isolator.io/webhook: x' "$rendered"; then
+		fail "$name" "commonLabels overrode a chart label"
+	else
+		pass "$name"
+	fi
+}
+
 check_common_labels_default
+check_common_labels_no_duplicates
 check_common_labels_on_resource \
 	'webhook Deployment metadata has commonLabels, selector does not' \
 	templates/webhook-deployment.yaml
