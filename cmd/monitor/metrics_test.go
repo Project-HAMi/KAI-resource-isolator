@@ -189,6 +189,30 @@ func TestCollectPerContainerMetrics(t *testing.T) {
 	}
 }
 
+// The parts are read one by one from memory libvgpu is writing, so they can
+// exceed the total for a moment. The offset label must not wrap around then.
+func TestCollectOffsetDoesNotWrap(t *testing.T) {
+	for _, tt := range []struct {
+		total uint64
+		want  string
+	}{
+		{total: 10, want: "4"},
+		{total: 5, want: "0"},
+	} {
+		source := &fakeSource{containers: map[string]*nvidia.ContainerUsage{
+			"uid-1_trainer": {PodUID: "uid-1", ContainerName: "trainer", Info: &fakeUsage{
+				devices: 1, uuid: validUUID, total: tt.total, contextSize: 1, moduleSize: 2, bufferSize: 3,
+			}},
+		}}
+		reg := prometheus.NewRegistry()
+		NewClusterManager("vGPU", reg, source, podLister(t, gpuSharingPod("uid-1", "trainer")), false)
+		s := requireSingleSample(t, gather(t, reg), "hami_container_device_memory_bytes")
+		if got := s.labels["offset"]; got != tt.want {
+			t.Errorf("total %d: offset = %s, want %s", tt.total, got, tt.want)
+		}
+	}
+}
+
 func TestCollectLastKernelElapsed(t *testing.T) {
 	source := &fakeSource{containers: map[string]*nvidia.ContainerUsage{
 		"uid-1_trainer": {PodUID: "uid-1", ContainerName: "trainer", Info: &fakeUsage{
