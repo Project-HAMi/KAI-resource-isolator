@@ -21,8 +21,8 @@
 # What each check proves:
 #   a  libsync copies a non-empty libvgpu.so and a matching ld.so.preload into
 #      {containerVgpuMount} on the node, and the DaemonSet is Ready
-#   b  the MutatingWebhookConfiguration named <release>-mutating injects the three
-#      volumes, the three mounts, POD_UID/CONTAINER_NAME/CONTAINER_VGPU_MOUNT/
+#   b  the MutatingWebhookConfiguration named <release>-mutating injects the four
+#      volumes, their mounts, POD_UID/CONTAINER_NAME/CONTAINER_VGPU_MOUNT/
 #      CUDA_DEVICE_MEMORY_SHARED_CACHE and an /etc/ld.so.preload referencing
 #      libvgpu.so into a gpu-fraction pod
 #   c  the preloaded pod runs as uid 1000, actually loads libvgpu.so and can
@@ -256,7 +256,7 @@ check "a3 ${NODE}:${VGPU_MOUNT}/ld.so.preload references libvgpu.so" docker exec
 echo "[b] gpu-fraction pod is mutated"
 pod_manifest frac '    gpu-fraction: "0.5"' | kc apply -f - >/dev/null
 vols="$(jp frac '{.spec.volumes[*].name}')"
-for v in kai-resource-isolator-vgpu kai-resource-isolator-containers kai-resource-isolator-vgpulock; do
+for v in kai-resource-isolator-vgpu kai-resource-isolator-preload kai-resource-isolator-containers kai-resource-isolator-vgpulock; do
 	if [[ " ${vols} " == *" ${v} "* ]]; then
 		record PASS "b1 injected volume ${v}"
 	else
@@ -266,7 +266,7 @@ done
 mounts="$(jp frac '{range .spec.containers[0].volumeMounts[*]}{.name}={.mountPath}{"\n"}{end}')"
 mounts_line="$(one_line "${mounts}")"
 for m in "kai-resource-isolator-vgpu=${VGPU_MOUNT}" \
-	"kai-resource-isolator-vgpu=/etc/ld.so.preload" \
+	"kai-resource-isolator-preload=/etc/ld.so.preload" \
 	"kai-resource-isolator-containers=${VGPU_MOUNT}/containers" \
 	"kai-resource-isolator-vgpulock=/tmp/vgpulock"; do
 	if grep -qx "${m}" <<<"${mounts}"; then

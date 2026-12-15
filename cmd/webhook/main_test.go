@@ -147,8 +147,8 @@ func TestBuildJSONPatch_SingleContainer(t *testing.T) {
 	if err := json.Unmarshal(volOps[0].Value, &vols); err != nil {
 		t.Fatalf("failed to decode volumes value: %v", err)
 	}
-	if len(vols) != 3 {
-		t.Errorf("expected 3 volumes (vgpu + containers + vgpulock), got %d", len(vols))
+	if len(vols) != 4 {
+		t.Errorf("expected 4 volumes (vgpu + preload + containers + vgpulock), got %d", len(vols))
 	}
 
 	mountOps := opsForPath(ops, "/spec/containers/0/volumeMounts")
@@ -313,8 +313,8 @@ func TestBuildJSONPatch_AnnotationNamesInitContainer(t *testing.T) {
 	if err := json.Unmarshal(volOps[0].Value, &vols); err != nil {
 		t.Fatalf("failed to decode volumes value: %v", err)
 	}
-	if len(vols) != 1 || vols[0].Name != volumeName {
-		t.Errorf("init fraction target: expected only vgpu volume, got %+v", vols)
+	if len(vols) != 2 || vols[0].Name != volumeName || vols[1].Name != volumeNamePreload {
+		t.Errorf("init fraction target: expected only vgpu and preload volumes, got %+v", vols)
 	}
 
 	initOps := opsForPath(ops, "/spec/initContainers/0/volumeMounts")
@@ -369,6 +369,11 @@ func TestBuildJSONPatch_RejectsReservedNames(t *testing.T) {
 			p.Spec.Volumes = []corev1.Volume{{Name: volumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 			return p
 		}()},
+		{"own volume under the preload name", func() *corev1.Pod {
+			p := makePod(annotations, []corev1.Container{{Name: "main"}}, nil)
+			p.Spec.Volumes = []corev1.Volume{{Name: volumeNamePreload, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+			return p
+		}()},
 		{"own volume under the containers name", func() *corev1.Pod {
 			p := makePod(annotations, []corev1.Container{{Name: "main"}}, nil)
 			p.Spec.Volumes = []corev1.Volume{{Name: volumeNameContainers, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
@@ -410,7 +415,7 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 			},
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: volumeName, MountPath: testMountPath, ReadOnly: true},
-				{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true},
+				{Name: volumeNamePreload, MountPath: "/etc/ld.so.preload", ReadOnly: true},
 				{Name: volumeNameContainers, MountPath: testMountPath + "/containers", SubPathExpr: "$(POD_UID)_$(CONTAINER_NAME)"},
 				{Name: volumeNameVgpulock, MountPath: vgpuLockPath},
 			},
@@ -418,9 +423,10 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 		nil,
 	)
 	pod.Spec.Volumes = []corev1.Volume{
-		hostPathVolume(volumeName, testMountPath),
-		hostPathVolume(volumeNameContainers, testMountPath+"/containers"),
-		hostPathVolume(volumeNameVgpulock, vgpuLockPath),
+		hostPathVolume(volumeName, testMountPath, corev1.HostPathDirectoryOrCreate),
+		hostPathVolume(volumeNamePreload, testMountPath+"/ld.so.preload", corev1.HostPathFile),
+		hostPathVolume(volumeNameContainers, testMountPath+"/containers", corev1.HostPathDirectoryOrCreate),
+		hostPathVolume(volumeNameVgpulock, vgpuLockPath, corev1.HostPathDirectoryOrCreate),
 	}
 
 	patch, err := buildJSONPatch(pod, testMountPath)
@@ -510,9 +516,10 @@ func TestBuildJSONPatch_PartialMountsPresent(t *testing.T) {
 		nil,
 	)
 	pod.Spec.Volumes = []corev1.Volume{
-		hostPathVolume(volumeName, testMountPath),
-		hostPathVolume(volumeNameContainers, testMountPath+"/containers"),
-		hostPathVolume(volumeNameVgpulock, vgpuLockPath),
+		hostPathVolume(volumeName, testMountPath, corev1.HostPathDirectoryOrCreate),
+		hostPathVolume(volumeNamePreload, testMountPath+"/ld.so.preload", corev1.HostPathFile),
+		hostPathVolume(volumeNameContainers, testMountPath+"/containers", corev1.HostPathDirectoryOrCreate),
+		hostPathVolume(volumeNameVgpulock, vgpuLockPath, corev1.HostPathDirectoryOrCreate),
 	}
 
 	patch, err := buildJSONPatch(pod, testMountPath)
@@ -529,7 +536,7 @@ func TestBuildJSONPatch_PartialMountsPresent(t *testing.T) {
 	if err := json.Unmarshal(mountOps[0].Value, &mount); err != nil {
 		t.Fatalf("failed to decode mount value: %v", err)
 	}
-	if mount.MountPath != "/etc/ld.so.preload" || mount.SubPath != "ld.so.preload" {
+	if mount.MountPath != "/etc/ld.so.preload" || mount.Name != volumeNamePreload {
 		t.Errorf("expected preload mount first, got %+v", mount)
 	}
 }
@@ -573,8 +580,8 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if err := json.Unmarshal(volOps[0].Value, &vols); err != nil {
 		t.Fatalf("failed to decode volumes value: %v", err)
 	}
-	if len(vols) != 3 {
-		t.Fatalf("expected 3 volumes in combined op, got %d", len(vols))
+	if len(vols) != 4 {
+		t.Fatalf("expected 4 volumes in combined op, got %d", len(vols))
 	}
 	vol := vols[0]
 	if vol.Name != volumeName {
@@ -586,11 +593,16 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if vol.HostPath.Type == nil || *vol.HostPath.Type != corev1.HostPathDirectoryOrCreate {
 		t.Errorf("volume hostPath type = %v, want DirectoryOrCreate", vol.HostPath.Type)
 	}
-	if vols[1].Name != volumeNameContainers || vols[1].HostPath == nil || vols[1].HostPath.Path != testMountPath+"/containers" {
-		t.Errorf("containers volume = %+v", vols[1])
+	// Only type File makes kubelet wait for libsync.
+	if p := vols[1]; p.Name != volumeNamePreload || p.HostPath == nil || p.HostPath.Path != testMountPath+"/ld.so.preload" ||
+		p.HostPath.Type == nil || *p.HostPath.Type != corev1.HostPathFile {
+		t.Errorf("preload volume = %+v, want hostPath type File", p)
 	}
-	if vols[2].Name != volumeNameVgpulock || vols[2].HostPath == nil || vols[2].HostPath.Path != vgpuLockPath {
-		t.Errorf("vgpulock volume = %+v", vols[2])
+	if vols[2].Name != volumeNameContainers || vols[2].HostPath == nil || vols[2].HostPath.Path != testMountPath+"/containers" {
+		t.Errorf("containers volume = %+v", vols[2])
+	}
+	if vols[3].Name != volumeNameVgpulock || vols[3].HostPath == nil || vols[3].HostPath.Path != vgpuLockPath {
+		t.Errorf("vgpulock volume = %+v", vols[3])
 	}
 
 	mountOps := opsForPath(ops, "/spec/containers/0/volumeMounts")
@@ -608,8 +620,8 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if dir.MountPath != testMountPath || !dir.ReadOnly {
 		t.Errorf("dir mount = %+v, want mountPath %q readOnly=true", dir, testMountPath)
 	}
-	if preload.MountPath != "/etc/ld.so.preload" || preload.SubPath != "ld.so.preload" || !preload.ReadOnly {
-		t.Errorf("preload mount = %+v, want /etc/ld.so.preload subPath=ld.so.preload readOnly=true", preload)
+	if preload.Name != volumeNamePreload || preload.MountPath != "/etc/ld.so.preload" || preload.SubPath != "" || !preload.ReadOnly {
+		t.Errorf("preload mount = %+v, want /etc/ld.so.preload without subPath, readOnly=true", preload)
 	}
 	if containers.MountPath != testMountPath+"/containers" || containers.SubPathExpr != "$(POD_UID)_$(CONTAINER_NAME)" || containers.ReadOnly {
 		t.Errorf("containers mount = %+v, want only the container's own directory", containers)

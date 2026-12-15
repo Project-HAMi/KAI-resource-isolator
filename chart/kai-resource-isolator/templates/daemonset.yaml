@@ -48,9 +48,11 @@ spec:
               chmod 1777 "${DST}/containers" /host-vgpulock
               find "${DST}/containers" -mindepth 1 -maxdepth 1 -type d ! -perm -0777 -exec chmod 0777 {} +
               # Install by rename: running workloads have libvgpu.so mapped,
-              # and rewriting it in place can crash them. A pod that started
-              # before libsync leaves an empty ld.so.preload directory behind
-              # (kubelet creates a missing subPath source), so replace it.
+              # and rewriting it in place can crash them. A pod injected by
+              # an older webhook that started before libsync leaves an empty
+              # ld.so.preload directory behind (kubelet creates a missing
+              # subPath source), so replace it. libvgpu.so goes first: pods
+              # start as soon as ld.so.preload is a file.
               install_file() {
                 if [ -d "${DST}/$2" ]; then rmdir "${DST}/$2"; fi
                 cp "$1" "${DST}/$2.tmp"
