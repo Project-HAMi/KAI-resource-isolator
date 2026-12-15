@@ -269,10 +269,26 @@ check_certgen_image() {
 	fi
 }
 
+# check_webhook_restricted: the webhook pod meets the restricted Pod Security
+# profile.
+check_webhook_restricted() {
+	render --show-only templates/webhook-deployment.yaml
+	missing=''
+	for want in 'allowPrivilegeEscalation: false' 'readOnlyRootFilesystem: true' 'drop: \["ALL"\]' 'type: RuntimeDefault'; do
+		grep -q "$want" "$rendered" || missing="$missing $want"
+	done
+	if [ "$render_status" -eq 0 ] && [ -z "$missing" ]; then
+		pass 'webhook pod meets the restricted profile'
+	else
+		fail 'webhook pod meets the restricted profile' "missing:$missing"
+	fi
+}
+
 check_no_pdb
 check_single_pdb_default
 check_libsync_scope
 check_certgen_image
+check_webhook_restricted
 
 check_invariants 'replicaCount=2 alone' --set webhook.replicaCount=2
 check_invariants 'podDisruptionBudget.maxUnavailable=0' --set-string webhook.podDisruptionBudget.maxUnavailable=0
