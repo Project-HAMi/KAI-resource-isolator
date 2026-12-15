@@ -17,7 +17,7 @@ When a GPU-sharing Pod is submitted, the runtime flow is:
 
 1. **KAI-Scheduler** selects a node and injects the `CUDA_DEVICE_MEMORY_LIMIT` environment variable into the Pod, set to the allocated memory amount.
 2. **kai-resource-isolator webhook** injects the `hostPath` volume mount (`/usr/local/vgpu`) and patches `/etc/ld.so.preload` so `libvgpu.so` is loaded when the container starts.
-3. The container starts; `libvgpu.so` intercepts CUDA memory allocation calls and enforces the limit set by `CUDA_DEVICE_MEMORY_LIMIT`.
+3. The container starts once `libsync` has installed the files on the node; until then the Pod stays in `ContainerCreating`. `libvgpu.so` intercepts CUDA memory allocation calls and enforces the limit set by `CUDA_DEVICE_MEMORY_LIMIT`.
 
 ```mermaid
 flowchart TD

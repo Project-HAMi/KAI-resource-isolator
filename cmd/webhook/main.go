@@ -31,6 +31,7 @@ import (
 const (
 	defaultListen               = ":8443"
 	volumeName                  = "kai-resource-isolator-vgpu"
+	volumeNamePreload           = "kai-resource-isolator-preload"
 	volumeNameContainers        = "kai-resource-isolator-containers"
 	volumeNameVgpulock          = "kai-resource-isolator-vgpulock"
 	injectAnnotationKey         = "kai-resource-isolator.io/inject"
@@ -42,6 +43,7 @@ const (
 	envContainerVgpuMount       = "CONTAINER_VGPU_MOUNT"
 	envSharedCache              = "CUDA_DEVICE_MEMORY_SHARED_CACHE"
 	vgpuLockPath                = "/tmp/vgpulock"
+	preloadFileName             = "ld.so.preload"
 	usageCacheFileName          = "usage.cache"
 	// cacheDirExpr is the {podUID}_{containerName} directory the monitor reads.
 	cacheDirExpr = "$(" + envPodUID + ")_$(" + envContainerName + ")"
@@ -225,13 +227,22 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	metricsEnabled := specField == "containers"
 	containersMountPath := path.Join(containerMount, "containers")
 
-	vols := []corev1.Volume{hostPathVolume(volumeName, containerMount)}
+	// The preload is a File volume, so kubelet holds the container back until
+	// libsync has installed it. A missing subPath source would be created as an
+	// empty directory instead, and the container would run without a limit.
+	vols := []corev1.Volume{
+		hostPathVolume(volumeName, containerMount, corev1.HostPathDirectoryOrCreate),
+		hostPathVolume(volumeNamePreload, path.Join(containerMount, preloadFileName), corev1.HostPathFile),
+	}
 	mounts := []corev1.VolumeMount{
 		{Name: volumeName, MountPath: containerMount, ReadOnly: true},
-		{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true},
+		{Name: volumeNamePreload, MountPath: "/etc/" + preloadFileName, ReadOnly: true},
 	}
 	if metricsEnabled {
-		vols = append(vols, hostPathVolume(volumeNameContainers, containersMountPath), hostPathVolume(volumeNameVgpulock, vgpuLockPath))
+		vols = append(vols,
+			hostPathVolume(volumeNameContainers, containersMountPath, corev1.HostPathDirectoryOrCreate),
+			hostPathVolume(volumeNameVgpulock, vgpuLockPath, corev1.HostPathDirectoryOrCreate),
+		)
 		mounts = append(mounts,
 			// Only the container's own directory: the limit is read from the
 			// cache file, so the whole host directory would let a workload
@@ -338,8 +349,7 @@ func fractionContainer(pod *corev1.Pod) (ref containerRef, specField string, err
 	return containerRef{}, "", fmt.Errorf("container with name %s not found for fraction request", name)
 }
 
-func hostPathVolume(name, hostPath string) corev1.Volume {
-	t := corev1.HostPathDirectoryOrCreate
+func hostPathVolume(name, hostPath string, t corev1.HostPathType) corev1.Volume {
 	return corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: hostPath, Type: &t}}}
 }
 
@@ -381,7 +391,7 @@ func checkReservedNames(pod *corev1.Pod, target *corev1.Container, vols []corev1
 }
 
 func isReservedName(name string) bool {
-	return name == volumeName || name == volumeNameContainers || name == volumeNameVgpulock
+	return name == volumeName || name == volumeNamePreload || name == volumeNameContainers || name == volumeNameVgpulock
 }
 
 // appendMetricsEnv sets the variables the cache directory mount is named from
