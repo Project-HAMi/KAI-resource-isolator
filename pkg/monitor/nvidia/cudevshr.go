@@ -75,17 +75,13 @@ type UsageInfo interface {
 	DeviceMemoryOffset(idx int) uint64
 	DeviceMemoryTotal(idx int) uint64
 	DeviceSmUtil(idx int) uint64
-	SetDeviceSmLimit(l uint64)
 	IsValidUUID(idx int) bool
 	DeviceUUID(idx int) string
 	DeviceMemoryLimit(idx int) uint64
-	SetDeviceMemoryLimit(l uint64)
 	LastKernelTime() int64
 	GetPriority() int
 	GetRecentKernel() int32
-	SetRecentKernel(v int32)
 	GetUtilizationSwitch() int32
-	SetUtilizationSwitch(v int32)
 }
 
 // ContainerUsage is one container's mmap'd libvgpu cache.
@@ -350,7 +346,8 @@ func loadCacheDir(dirPath string) (*ContainerUsage, error) {
 // Pay attention:
 //   - Returns (nil, nil) while libvgpu has created the file but not yet written the
 //     magic (no cuInit yet); the caller retries on a later Update.
-//   - Needs PROT_WRITE|MAP_SHARED and typically SYS_ADMIN/privileged for mmap.
+//   - Maps the file read-only and refuses a symlink: the cache dir is writable
+//     by every workload, and the monitor only reads it.
 //   - Size legacyV0CacheSize → v0, else majorVersion 1 → v1; the mapping must cover
 //     the whole shared region before casting.
 func loadCacheFile(cacheFile string, info os.FileInfo) (*ContainerUsage, error) {
@@ -358,7 +355,7 @@ func loadCacheFile(cacheFile string, info os.FileInfo) (*ContainerUsage, error) 
 		klog.V(4).Infof("Cache file %s is %d bytes, libvgpu has not sized it yet", cacheFile, info.Size())
 		return nil, nil
 	}
-	f, err := os.OpenFile(cacheFile, os.O_RDWR, 0666)
+	f, err := os.OpenFile(cacheFile, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		klog.Errorf("Failed to open cache file: %s, error: %v", cacheFile, err)
 		return nil, err
@@ -366,7 +363,7 @@ func loadCacheFile(cacheFile string, info os.FileInfo) (*ContainerUsage, error) 
 	defer func(f *os.File) {
 		_ = f.Close()
 	}(f)
-	data, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size()), syscall.PROT_WRITE|syscall.PROT_READ, syscall.MAP_SHARED)
+	data, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
 	if err != nil {
 		klog.Errorf("Failed to mmap cache file: %s, error: %v", cacheFile, err)
 		return nil, err

@@ -17,7 +17,6 @@ limitations under the License.
 package v0
 
 import (
-	"reflect"
 	"testing"
 )
 
@@ -319,39 +318,6 @@ func TestDeviceMemoryLimit(t *testing.T) {
 	}
 }
 
-func TestSpec_SetDeviceSmLimit(t *testing.T) {
-	tests := []specTest{
-		{
-			name:     "set device sm limit to 1000",
-			spec:     &Spec{sr: &sharedRegionT{num: 2}},
-			input:    1000,
-			expected: [16]uint64{1000, 1000},
-		},
-		{
-			name:     "set device sm limit to 2000",
-			spec:     &Spec{sr: &sharedRegionT{num: 3}},
-			input:    2000,
-			expected: [16]uint64{2000, 2000, 2000},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.spec.SetDeviceSmLimit(uint64(tt.input))
-			actual := tt.spec.sr.smLimit
-			expected, ok := tt.expected.([16]uint64)
-			if !ok {
-				t.Errorf("TestSpec_SetDeviceSmLimit: type assertion failed for expected value")
-			}
-			for i := range int(tt.spec.sr.num) {
-				if actual[i] != expected[i] {
-					t.Errorf("SetDeviceSmLimit(%d) failed: actual[%d] = %d, want %d", tt.input, i, actual[i], expected[i])
-				}
-			}
-		})
-	}
-}
-
 func TestSpec_IsValidUUID(t *testing.T) {
 	tests := []specTest{
 		{
@@ -446,29 +412,6 @@ func TestSpec_GetRecentKernel(t *testing.T) {
 	}
 }
 
-func TestSpec_SetRecentKernel(t *testing.T) {
-	tests := []specTest{
-		{
-			name: "set recent kernel",
-			spec: &Spec{
-				sr: &sharedRegionT{},
-			},
-			input:    67890,
-			expected: int32(67890),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.spec.SetRecentKernel(int32(tt.input))
-			actual := tt.spec.GetRecentKernel()
-			if actual != tt.expected {
-				t.Errorf("SetRecentKernel(%d) failed: actual = %d, want %d", tt.input, actual, tt.expected)
-			}
-		})
-	}
-}
-
 func TestSpec_GetUtilizationSwitch(t *testing.T) {
 	tests := []specTest{
 		{
@@ -485,64 +428,6 @@ func TestSpec_GetUtilizationSwitch(t *testing.T) {
 			actual := tt.spec.GetUtilizationSwitch()
 			if actual != tt.expected {
 				t.Errorf("GetUtilizationSwitch() = %d, want %d", actual, tt.expected)
-			}
-		})
-	}
-}
-
-func TestSpec_SetUtilizationSwitch(t *testing.T) {
-	tests := []specTest{
-		{
-			name: "set utilization switch",
-			spec: &Spec{
-				sr: &sharedRegionT{},
-			},
-			input:    2,
-			expected: int32(2),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.spec.SetUtilizationSwitch(int32(tt.input))
-			actual := tt.spec.GetUtilizationSwitch()
-			if actual != tt.expected {
-				t.Errorf("SetUtilizationSwitch(%d) failed: actual = %d, want %d", tt.input, actual, tt.expected)
-			}
-		})
-	}
-}
-
-func TestSpec_SetDeviceMemoryLimit(t *testing.T) {
-	tests := []struct {
-		name     string
-		spec     *Spec
-		input    uint64
-		expected []uint64
-	}{
-		{
-			name: "set device memory limit",
-			spec: &Spec{
-				sr: &sharedRegionT{
-					num: 3,
-					limit: [16]uint64{
-						100, 200, 300,
-					},
-				},
-			},
-			input: 500,
-			expected: []uint64{
-				500, 500, 500,
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.spec.SetDeviceMemoryLimit(tt.input)
-			actual := tt.spec.sr.limit[:tt.spec.sr.num]
-			if !reflect.DeepEqual(actual, tt.expected) {
-				t.Errorf("SetDeviceMemoryLimit(%d) failed: actual = %v, want %v", tt.input, actual, tt.expected)
 			}
 		})
 	}

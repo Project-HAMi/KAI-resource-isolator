@@ -150,14 +150,6 @@ func (s Spec) DeviceSmUtil(idx int) uint64 {
 	return v
 }
 
-// SetDeviceSmLimit sets the SM limit for every active device slot.
-func (s Spec) SetDeviceSmLimit(l uint64) {
-	n := uint64(s.DeviceNum())
-	for idx := uint64(0); idx < n; idx++ {
-		s.sr.smLimit[idx] = l
-	}
-}
-
 // IsValidUUID reports whether device idx has a non-empty UUID.
 func (s Spec) IsValidUUID(idx int) bool {
 	return s.sr.uuids[idx].uuid[0] != 0
@@ -171,14 +163,6 @@ func (s Spec) DeviceUUID(idx int) string {
 // DeviceMemoryLimit returns the memory limit for device idx.
 func (s Spec) DeviceMemoryLimit(idx int) uint64 {
 	return s.sr.limit[idx]
-}
-
-// SetDeviceMemoryLimit sets the memory limit for every active device slot.
-func (s Spec) SetDeviceMemoryLimit(l uint64) {
-	n := uint64(s.DeviceNum())
-	for idx := uint64(0); idx < n; idx++ {
-		s.sr.limit[idx] = l
-	}
 }
 
 // LastKernelTime returns 0; the legacy layout has no lastKernelTime field.
@@ -212,17 +196,7 @@ func (s Spec) GetRecentKernel() int32 {
 	return s.sr.recentKernel
 }
 
-// SetRecentKernel sets the recent-kernel flag in the shared region.
-func (s Spec) SetRecentKernel(v int32) {
-	s.sr.recentKernel = v
-}
-
 // GetUtilizationSwitch returns the utilization switch from the shared region.
 func (s Spec) GetUtilizationSwitch() int32 {
 	return s.sr.utilizationSwitch
-}
-
-// SetUtilizationSwitch sets the utilization switch in the shared region.
-func (s Spec) SetUtilizationSwitch(v int32) {
-	s.sr.utilizationSwitch = v
 }
