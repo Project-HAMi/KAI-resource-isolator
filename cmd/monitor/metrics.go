@@ -199,8 +199,6 @@ func (cc ClusterManagerCollector) Describe(ch chan<- *prometheus.Desc) {
 //   - NVML init failure only drops host GPU metrics; container metrics still run.
 //   - Container metrics appear only after libvgpu has written a .cache (after cuInit).
 func (cc ClusterManagerCollector) Collect(ch chan<- prometheus.Metric) {
-	klog.Info("Starting to collect metrics for kai-vgpu-monitor")
-
 	if err := cc.ClusterManager.containers.Update(); err != nil {
 		klog.Errorf("Failed to update container lister: %v", err)
 	}
@@ -212,8 +210,6 @@ func (cc ClusterManagerCollector) Collect(ch chan<- prometheus.Metric) {
 	if err := cc.collectPodAndContainerInfo(ch); err != nil {
 		klog.Errorf("Failed to collect Pod and Container info: %v", err)
 	}
-
-	klog.Info("Finished collecting metrics for kai-vgpu-monitor")
 }
 
 // collectGPUInfo publishes host-wide NVML memory/utilization gauges for each GPU.
