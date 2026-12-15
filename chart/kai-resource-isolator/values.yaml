@@ -31,7 +31,7 @@ librarySync:
 
 ## kai-vgpu-monitor: per-container VRAM metrics (hami_* names) on :9394
 monitor:
-  ## Opt-in: the monitor runs a privileged DaemonSet that mmaps libvgpu caches and
+  ## Opt-in: the monitor runs a root DaemonSet that mmaps libvgpu caches and
   ## needs NVML, so it belongs on GPU nodes only. Review nodeSelector before enabling.
   enabled: false
   ## Node labels that select GPU nodes. Default matches NVIDIA GPU feature discovery;

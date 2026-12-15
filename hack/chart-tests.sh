@@ -284,6 +284,16 @@ check_webhook_restricted() {
 	fi
 }
 
+check_monitor_unprivileged() {
+	render --show-only templates/monitor-daemonset.yaml --set monitor.enabled=true
+	if [ "$render_status" -eq 0 ] && grep -q 'allowPrivilegeEscalation: false' "$rendered" &&
+		! grep -qE 'privileged: true|SYS_ADMIN' "$rendered"; then
+		pass 'monitor runs without privileged or SYS_ADMIN'
+	else
+		fail 'monitor runs without privileged or SYS_ADMIN' "$(grep -E 'privileged|SYS_ADMIN|allowPrivilegeEscalation' "$rendered")"
+	fi
+}
+
 # check_libsync_install runs the rendered libsync script against a scratch
 # tree: libvgpu.so must be replaced by rename (workloads keep the old inode
 # mapped), and an empty ld.so.preload directory left by a pod that started
@@ -322,6 +332,7 @@ check_libsync_scope
 check_libsync_install
 check_certgen_image
 check_webhook_restricted
+check_monitor_unprivileged
 
 check_invariants 'replicaCount=2 alone' --set webhook.replicaCount=2
 check_invariants 'podDisruptionBudget.maxUnavailable=0' --set-string webhook.podDisruptionBudget.maxUnavailable=0
