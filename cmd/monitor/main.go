@@ -92,20 +92,30 @@ func main() {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	go func() {
-		klog.Infof("kai-vgpu-monitor listening on %s", *metricsBindAddress)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			klog.Errorf("metrics server: %v", err)
-			cancel()
-		}
-	}()
+	klog.Infof("kai-vgpu-monitor listening on %s", *metricsBindAddress)
+	if err := serve(ctx, srv); err != nil {
+		klog.Errorf("metrics server: %v", err)
+		klog.FlushAndExit(klog.ExitFlushTimeout, 1)
+	}
+}
 
-	<-ctx.Done()
+// serve runs srv until ctx ends. A listener that fails first, such as a port
+// already in use, is returned so the pod exits non-zero and restarts instead of
+// completing.
+func serve(ctx context.Context, srv *http.Server) error {
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		klog.Errorf("metrics server shutdown: %v", err)
 	}
+	return nil
 }
 
 // ValidateEnvVars checks required runtime environment before starting.
