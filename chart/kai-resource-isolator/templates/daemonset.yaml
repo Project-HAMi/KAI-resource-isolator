@@ -45,7 +45,7 @@ spec:
               # cannot create usage.cache in it. So open the dir before the
               # preload is installed, and repair the ones kubelet created
               # before that, e.g. on a node still set up by an older libsync.
-              chmod 1777 "${DST}/containers" /host-vgpulock
+              chmod 1777 "${DST}/containers"
               find "${DST}/containers" -mindepth 1 -maxdepth 1 -type d ! -perm -0777 -exec chmod 0777 {} +
               # Install by rename: running workloads have libvgpu.so mapped,
               # and rewriting it in place can crash them. A pod injected by
@@ -68,8 +68,6 @@ spec:
           volumeMounts:
             - name: host-vgpu
               mountPath: /host-vgpu
-            - name: host-vgpulock
-              mountPath: /host-vgpulock
             - name: ldpreload
               mountPath: /config
               readOnly: true
@@ -81,10 +79,6 @@ spec:
         - name: host-vgpu
           hostPath:
             path: {{ .Values.paths.containerVgpuMount }}
-            type: DirectoryOrCreate
-        - name: host-vgpulock
-          hostPath:
-            path: /tmp/vgpulock
             type: DirectoryOrCreate
         - name: ldpreload
           configMap:
