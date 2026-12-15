@@ -350,7 +350,7 @@ func checkReservedNames(pod *corev1.Pod, target *corev1.Container, vols []corev1
 	}
 	check := func(c *corev1.Container) error {
 		for _, m := range c.VolumeMounts {
-			if isReservedName(m.Name) && (c != target || !slices.Contains(mounts, m)) {
+			if isReservedName(m.Name) && (c != target || !containsMount(mounts, m)) {
 				return fmt.Errorf("container %s mounts %s, which is reserved for kai-resource-isolator", c.Name, m.Name)
 			}
 		}
@@ -456,5 +456,11 @@ func hasVolume(pod *corev1.Pod, v corev1.Volume) bool {
 }
 
 func hasMount(c *corev1.Container, m corev1.VolumeMount) bool {
-	return slices.Contains(c.VolumeMounts, m)
+	return containsMount(c.VolumeMounts, m)
+}
+
+// containsMount compares with DeepEqual: newer k8s.io/api versions add fields
+// that make VolumeMount not comparable with ==.
+func containsMount(mounts []corev1.VolumeMount, m corev1.VolumeMount) bool {
+	return slices.ContainsFunc(mounts, func(o corev1.VolumeMount) bool { return reflect.DeepEqual(o, m) })
 }
