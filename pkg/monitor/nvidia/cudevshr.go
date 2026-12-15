@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -86,6 +87,38 @@ type ContainerUsage struct {
 	ContainerName string
 	data          []byte
 	Info          UsageInfo
+	// faulted marks a mapping that faulted on read; Update reloads it.
+	faulted bool
+}
+
+// Read runs fn, which reads Info, and turns a fault on the mapping into an
+// error instead of a crash. The entry is then reloaded by the next Update.
+// Callers hold the lister lock (WithContainers).
+func (c *ContainerUsage) Read(fn func() error) error {
+	var fnErr error
+	if err := readMapping(func() { fnErr = fn() }); err != nil {
+		c.faulted = true
+		return fmt.Errorf("cache of %s/%s: %w", c.PodUID, c.ContainerName, err)
+	}
+	return fnErr
+}
+
+// readMapping runs fn and returns an error if it faults on a mapped cache.
+// The workload owns usage.cache and can truncate it after it was mapped;
+// touching a page past the new end then raises SIGBUS.
+func readMapping(fn func()) (err error) {
+	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
+	defer func() {
+		if r := recover(); r != nil {
+			fault, ok := r.(interface{ Addr() uintptr })
+			if !ok {
+				panic(r)
+			}
+			err = fmt.Errorf("mapped cache faulted at %#x", fault.Addr())
+		}
+	}()
+	fn()
+	return nil
 }
 
 // ContainerLister tracks per-container caches under {mount}/containers/.
@@ -234,6 +267,13 @@ func (l *ContainerLister) Update() error {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
 
+	for name, c := range l.containers {
+		if c.faulted {
+			klog.Infof("Reloading cache %s after a read fault", name)
+			l.dropContainer(name)
+		}
+	}
+
 	entries, err := os.ReadDir(l.containerPath)
 	if err != nil {
 		return err
@@ -318,17 +358,7 @@ const usageCacheFileName = "usage.cache"
 // loadCacheDir mmaps {dirPath}/usage.cache (HAMi-core #219) and selects the v0/v1 overlay.
 // Returns (nil, nil) when the file is missing or not yet initialised (normal before cuInit).
 func loadCacheDir(dirPath string) (*ContainerUsage, error) {
-	cacheFile := filepath.Join(dirPath, usageCacheFileName)
-	info, err := os.Stat(cacheFile)
-	if err != nil {
-		if os.IsNotExist(err) {
-			klog.V(4).Infof("No %s in %s yet", usageCacheFileName, dirPath)
-			return nil, nil
-		}
-		klog.Errorf("Failed to stat cache file: %s, error: %v", cacheFile, err)
-		return nil, err
-	}
-	return loadCacheFile(cacheFile, info)
+	return loadCacheFile(filepath.Join(dirPath, usageCacheFileName))
 }
 
 // loadCacheFile mmaps one shared-region file and selects the v0/v1 overlay.
@@ -336,29 +366,47 @@ func loadCacheDir(dirPath string) (*ContainerUsage, error) {
 // Pay attention:
 //   - Returns (nil, nil) while libvgpu has created the file but not yet written the
 //     magic (no cuInit yet); the caller retries on a later Update.
-//   - Maps the file read-only and refuses a symlink: the cache dir is writable
-//     by every workload, and the monitor only reads it.
+//   - Maps the file read-only and refuses a symlink or any non-regular file: the
+//     cache dir is writable by every workload, and the monitor only reads it.
+//   - The size comes from the opened file, and the mapping is capped at the
+//     largest region, since the workload controls the file.
 //   - Size legacyV0CacheSize → v0, else majorVersion 1 → v1; the mapping must cover
 //     the whole shared region before casting.
-func loadCacheFile(cacheFile string, info os.FileInfo) (*ContainerUsage, error) {
-	if info.Size() < int64(unsafe.Sizeof(headerT{})) {
-		klog.V(4).Infof("Cache file %s is %d bytes, libvgpu has not sized it yet", cacheFile, info.Size())
-		return nil, nil
-	}
-	f, err := os.OpenFile(cacheFile, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+func loadCacheFile(cacheFile string) (*ContainerUsage, error) {
+	// O_NONBLOCK keeps a FIFO swapped in by the workload from blocking Update.
+	f, err := os.OpenFile(cacheFile, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		if os.IsNotExist(err) {
+			klog.V(4).Infof("No cache file %s yet", cacheFile)
+			return nil, nil
+		}
 		klog.Errorf("Failed to open cache file: %s, error: %v", cacheFile, err)
 		return nil, err
 	}
 	defer func(f *os.File) {
 		_ = f.Close()
 	}(f)
-	data, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat cache file %s: %w", cacheFile, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("cache file %s is not a regular file", cacheFile)
+	}
+	if info.Size() < int64(unsafe.Sizeof(headerT{})) {
+		klog.V(4).Infof("Cache file %s is %d bytes, libvgpu has not sized it yet", cacheFile, info.Size())
+		return nil, nil
+	}
+	data, err := syscall.Mmap(int(f.Fd()), 0, int(min(info.Size(), int64(v1.SpecSize()))), syscall.PROT_READ, syscall.MAP_SHARED)
 	if err != nil {
 		klog.Errorf("Failed to mmap cache file: %s, error: %v", cacheFile, err)
 		return nil, err
 	}
-	head := (*headerT)(unsafe.Pointer(&data[0]))
+	var head headerT
+	if err := readMapping(func() { head = *(*headerT)(unsafe.Pointer(&data[0])) }); err != nil {
+		_ = syscall.Munmap(data)
+		return nil, fmt.Errorf("read cache file %s: %w", cacheFile, err)
+	}
 	if head.initializedFlag != SharedRegionMagicFlag {
 		_ = syscall.Munmap(data)
 		klog.V(4).Infof("Cache file %s has no magic flag yet, container has not called cuInit", cacheFile)
@@ -380,9 +428,8 @@ func loadCacheFile(cacheFile string, info os.FileInfo) (*ContainerUsage, error) 
 		klog.V(3).Infof("Casting cache file %s as v1", cacheFile)
 		usage.Info = v1.CastSpec(data)
 	default:
-		err := fmt.Errorf("unknown cache file size %d version %d.%d", info.Size(), head.majorVersion, head.minorVersion)
 		_ = syscall.Munmap(data)
-		return nil, err
+		return nil, fmt.Errorf("unknown cache file size %d version %d.%d", info.Size(), head.majorVersion, head.minorVersion)
 	}
 	return usage, nil
 }

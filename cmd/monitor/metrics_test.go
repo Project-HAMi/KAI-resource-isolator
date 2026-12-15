@@ -7,6 +7,9 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/Project-HAMi/kai-resource-isolator/pkg/monitor/nvidia"
@@ -77,6 +80,48 @@ func (f *fakeSource) WithContainers(fn func(map[string]*nvidia.ContainerUsage)) 
 }
 
 func (f *fakeSource) NodeName() string { return "gpu-node-1" }
+
+// truncatedUsage reads a mapping whose file was truncated, as a workload can do
+// to its own usage.cache after the monitor mapped it.
+type truncatedUsage struct {
+	fakeUsage
+	data []byte
+}
+
+func (u *truncatedUsage) DeviceNum() int { return int(u.data[0]) }
+
+// A scrape that hits a truncated cache must skip that container instead of
+// killing the monitor with SIGBUS.
+func TestCollectSurvivesTruncatedCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.cache")
+	if err := os.WriteFile(path, make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := syscall.Mmap(int(f.Fd()), 0, 4096, syscall.PROT_READ, syscall.MAP_SHARED)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Munmap(data) }()
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	source := &fakeSource{containers: map[string]*nvidia.ContainerUsage{
+		"uid-1_trainer": {PodUID: "uid-1", ContainerName: "trainer", Info: &truncatedUsage{data: data}},
+	}}
+	reg := prometheus.NewRegistry()
+	NewClusterManager("vGPU", reg, source, podLister(t, gpuSharingPod("uid-1", "trainer")), false)
+
+	families := gather(t, reg)
+	if _, ok := families["hami_vgpu_memory_used_bytes"]; ok {
+		t.Fatal("expected no series from a truncated cache")
+	}
+}
 
 func TestCollectPerContainerMetrics(t *testing.T) {
 	usage := &fakeUsage{
