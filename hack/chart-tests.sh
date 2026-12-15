@@ -257,9 +257,22 @@ check_libsync_scope() {
 	fi
 }
 
+# check_certgen_image: the TLS hook Jobs pull the upstream certgen image.
+check_certgen_image() {
+	render
+	want='image: registry.k8s.io/ingress-nginx/kube-webhook-certgen:'
+	n="$(grep -c "$want" "$rendered" || true)"
+	if [ "$render_status" -eq 0 ] && [ "$n" -eq 2 ]; then
+		pass 'TLS hook Jobs use the upstream certgen image'
+	else
+		fail 'TLS hook Jobs use the upstream certgen image' "$(grep 'certgen' "$rendered")"
+	fi
+}
+
 check_no_pdb
 check_single_pdb_default
 check_libsync_scope
+check_certgen_image
 
 check_invariants 'replicaCount=2 alone' --set webhook.replicaCount=2
 check_invariants 'podDisruptionBudget.maxUnavailable=0' --set-string webhook.podDisruptionBudget.maxUnavailable=0

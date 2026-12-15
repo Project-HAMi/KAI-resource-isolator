@@ -24,13 +24,8 @@ spec:
         runAsUser: {{ .Values.tls.patch.runAsUser }}
       containers:
         - name: patch
-          {{- if ge (int (regexReplaceAll "[^0-9]" .Capabilities.KubeVersion.Minor "0")) 22 }}
-          image: {{ include "kai-resource-isolator.patch.imageNew" . }}
-          imagePullPolicy: {{ .Values.tls.patch.imageNew.pullPolicy }}
-          {{- else }}
-          image: {{ include "kai-resource-isolator.patch.imageLegacy" . }}
+          image: {{ include "kai-resource-isolator.patch.image" . }}
           imagePullPolicy: {{ .Values.tls.patch.image.pullPolicy }}
-          {{- end }}
           args:
             - patch
             - --webhook-name={{ include "kai-resource-isolator.webhook.configName" . }}
