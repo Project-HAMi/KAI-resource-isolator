@@ -28,6 +28,7 @@ spec:
       {{- include "kai-resource-isolator.pullSecrets" . | nindent 6 }}
       priorityClassName: {{ .Values.librarySync.priorityClassName | quote }}
       hostNetwork: false
+      automountServiceAccountToken: false
       containers:
         - name: libsync
           image: {{ include "kai-resource-isolator.image" . }}
@@ -63,8 +64,17 @@ spec:
               install_file /config/ld.so.preload ld.so.preload
               echo "HAMi lib sync installed under ${DST}"
               exec sleep infinity
+          # root, DAC_OVERRIDE and FOWNER only to repair the cache dirs, which
+          # workloads own.
           securityContext:
             runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["DAC_OVERRIDE", "FOWNER"]
+            seccompProfile:
+              type: RuntimeDefault
           volumeMounts:
             - name: host-vgpu
               mountPath: /host-vgpu

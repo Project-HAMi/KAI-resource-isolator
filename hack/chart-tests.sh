@@ -283,6 +283,23 @@ check_webhook_restricted() {
 	fi
 }
 
+# check_root_daemonsets_hardened: libsync and the monitor need root for the cache
+# dirs, but nothing else that root brings.
+check_root_daemonsets_hardened() {
+	for t in daemonset monitor-daemonset; do
+		render --show-only "templates/$t.yaml" --set monitor.enabled=true
+		missing=''
+		for want in 'allowPrivilegeEscalation: false' 'readOnlyRootFilesystem: true' 'drop: \["ALL"\]' 'add: \["DAC_OVERRIDE", "FOWNER"\]' 'type: RuntimeDefault'; do
+			grep -q "$want" "$rendered" || missing="$missing $want"
+		done
+		if [ "$render_status" -eq 0 ] && [ -z "$missing" ]; then
+			pass "$t drops what it does not need"
+		else
+			fail "$t drops what it does not need" "missing:$missing"
+		fi
+	done
+}
+
 check_monitor_unprivileged() {
 	render --show-only templates/monitor-daemonset.yaml --set monitor.enabled=true
 	if [ "$render_status" -eq 0 ] && grep -q 'allowPrivilegeEscalation: false' "$rendered" &&
@@ -380,6 +397,7 @@ check_ephemeral_webhook
 check_servicemonitor
 check_webhook_restricted
 check_monitor_unprivileged
+check_root_daemonsets_hardened
 
 check_invariants 'replicaCount=2 alone' --set webhook.replicaCount=2
 check_invariants 'podDisruptionBudget.maxUnavailable=0' --set-string webhook.podDisruptionBudget.maxUnavailable=0

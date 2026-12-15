@@ -77,6 +77,12 @@ spec:
           securityContext:
             runAsUser: 0
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["DAC_OVERRIDE", "FOWNER"]
+            seccompProfile:
+              type: RuntimeDefault
           volumeMounts:
             - name: containers
               mountPath: {{ .Values.paths.containerVgpuMount }}/containers
