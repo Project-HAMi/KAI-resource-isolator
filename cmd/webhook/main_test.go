@@ -87,28 +87,27 @@ func TestHasMount(t *testing.T) {
 	c := &corev1.Container{
 		Name: "main",
 		VolumeMounts: []corev1.VolumeMount{
-			{Name: volumeName, MountPath: testMountPath},
-			{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload"},
+			{Name: volumeName, MountPath: testMountPath, ReadOnly: true},
+			{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true},
 			{Name: "other", MountPath: "/data"},
 		},
 	}
 	tests := []struct {
-		name      string
-		volName   string
-		mountPath string
-		subPath   string
-		want      bool
+		name  string
+		mount corev1.VolumeMount
+		want  bool
 	}{
-		{"dir mount present", volumeName, testMountPath, "", true},
-		{"preload mount present", volumeName, "/etc/ld.so.preload", "ld.so.preload", true},
-		{"subPath mismatch", volumeName, "/etc/ld.so.preload", "", false},
-		{"volume name mismatch", "other", testMountPath, "", false},
-		{"path mismatch", volumeName, "/somewhere/else", "", false},
+		{"dir mount present", corev1.VolumeMount{Name: volumeName, MountPath: testMountPath, ReadOnly: true}, true},
+		{"preload mount present", corev1.VolumeMount{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true}, true},
+		{"writable instead of read-only", corev1.VolumeMount{Name: volumeName, MountPath: testMountPath}, false},
+		{"subPath mismatch", corev1.VolumeMount{Name: volumeName, MountPath: "/etc/ld.so.preload", ReadOnly: true}, false},
+		{"volume name mismatch", corev1.VolumeMount{Name: "other", MountPath: testMountPath, ReadOnly: true}, false},
+		{"path mismatch", corev1.VolumeMount{Name: volumeName, MountPath: "/somewhere/else", ReadOnly: true}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hasMount(c, tt.volName, tt.mountPath, tt.subPath); got != tt.want {
-				t.Errorf("hasMount(%q, %q, %q) = %v, want %v", tt.volName, tt.mountPath, tt.subPath, got, tt.want)
+			if got := hasMount(c, tt.mount); got != tt.want {
+				t.Errorf("hasMount(%+v) = %v, want %v", tt.mount, got, tt.want)
 			}
 		})
 	}
@@ -352,37 +351,43 @@ func TestBuildJSONPatch_AnnotationNamesUnknownContainer(t *testing.T) {
 	}
 }
 
-func TestBuildJSONPatch_VolumeAlreadyPresent(t *testing.T) {
-	pod := makePod(
-		map[string]string{gpuFractionKey: "0.5"},
-		[]corev1.Container{{Name: "main"}},
-		nil,
-	)
-	pod.Spec.Volumes = []corev1.Volume{{Name: volumeName}}
-
-	patch, err := buildJSONPatch(pod, testMountPath)
-	if err != nil {
-		t.Fatalf("buildJSONPatch() error = %v", err)
+// A pod must not bring its own volume or mount under an injected name: its
+// volume would replace the host directory the preload reads, and a mount of an
+// injected volume elsewhere would give that container the host directory,
+// writable, because mount validation runs after mutation.
+func TestBuildJSONPatch_RejectsReservedNames(t *testing.T) {
+	annotations := map[string]string{gpuFractionKey: "0.5"}
+	tests := []struct {
+		name string
+		pod  *corev1.Pod
+	}{
+		{"own volume under the vgpu name", func() *corev1.Pod {
+			p := makePod(annotations, []corev1.Container{{Name: "main"}}, nil)
+			p.Spec.Volumes = []corev1.Volume{{Name: volumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+			return p
+		}()},
+		{"own volume under the containers name", func() *corev1.Pod {
+			p := makePod(annotations, []corev1.Container{{Name: "main"}}, nil)
+			p.Spec.Volumes = []corev1.Volume{{Name: volumeNameContainers, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+			return p
+		}()},
+		{"sidecar mounts the vgpu volume writable", makePod(annotations, []corev1.Container{
+			{Name: "main"},
+			{Name: "sidecar", VolumeMounts: []corev1.VolumeMount{{Name: volumeName, MountPath: "/host"}}},
+		}, nil)},
+		{"init container mounts the containers volume", makePod(annotations, []corev1.Container{{Name: "main"}},
+			[]corev1.Container{{Name: "init", VolumeMounts: []corev1.VolumeMount{{Name: volumeNameContainers, MountPath: "/all"}}}})},
+		{"fraction container mounts the vgpu dir writable", makePod(annotations, []corev1.Container{
+			{Name: "main", VolumeMounts: []corev1.VolumeMount{{Name: volumeName, MountPath: testMountPath}}},
+		}, nil)},
 	}
-	ops := decodePatch(t, patch)
-
-	if volOps := opsForPath(ops, "/spec/volumes"); len(volOps) != 0 {
-		t.Errorf("expected no /spec/volumes replace when volumes already present, got %d", len(volOps))
-	}
-	volAppendOps := opsForPath(ops, "/spec/volumes/-")
-	if len(volAppendOps) != 2 {
-		t.Fatalf("expected 2 appended metrics volumes, got %d", len(volAppendOps))
-	}
-	mountOps := opsForPath(ops, "/spec/containers/0/volumeMounts")
-	if len(mountOps) != 1 {
-		t.Fatalf("expected 1 combined mount op, got %d", len(mountOps))
-	}
-	var mounts []corev1.VolumeMount
-	if err := json.Unmarshal(mountOps[0].Value, &mounts); err != nil {
-		t.Fatalf("failed to decode mounts value: %v", err)
-	}
-	if len(mounts) != 4 {
-		t.Errorf("expected 4 mounts in combined op, got %d", len(mounts))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			patch, err := buildJSONPatch(tt.pod, testMountPath)
+			if err == nil || !strings.Contains(err.Error(), "reserved") {
+				t.Fatalf("buildJSONPatch() = %s, %v; want a reserved name error", patch, err)
+			}
+		})
 	}
 }
 
@@ -397,7 +402,7 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 				{Name: envContainerVgpuMount, Value: testMountPath},
 			},
 			VolumeMounts: []corev1.VolumeMount{
-				{Name: volumeName, MountPath: testMountPath},
+				{Name: volumeName, MountPath: testMountPath, ReadOnly: true},
 				{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true},
 				{Name: volumeNameContainers, MountPath: testMountPath + "/containers"},
 				{Name: volumeNameVgpulock, MountPath: vgpuLockPath},
@@ -406,9 +411,9 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 		nil,
 	)
 	pod.Spec.Volumes = []corev1.Volume{
-		{Name: volumeName},
-		{Name: volumeNameContainers},
-		{Name: volumeNameVgpulock},
+		hostPathVolume(volumeName, testMountPath),
+		hostPathVolume(volumeNameContainers, testMountPath+"/containers"),
+		hostPathVolume(volumeNameVgpulock, vgpuLockPath),
 	}
 
 	patch, err := buildJSONPatch(pod, testMountPath)
@@ -489,15 +494,15 @@ func TestBuildJSONPatch_PartialMountsPresent(t *testing.T) {
 		[]corev1.Container{{
 			Name: "main",
 			VolumeMounts: []corev1.VolumeMount{
-				{Name: volumeName, MountPath: testMountPath},
+				{Name: volumeName, MountPath: testMountPath, ReadOnly: true},
 			},
 		}},
 		nil,
 	)
 	pod.Spec.Volumes = []corev1.Volume{
-		{Name: volumeName},
-		{Name: volumeNameContainers},
-		{Name: volumeNameVgpulock},
+		hostPathVolume(volumeName, testMountPath),
+		hostPathVolume(volumeNameContainers, testMountPath+"/containers"),
+		hostPathVolume(volumeNameVgpulock, vgpuLockPath),
 	}
 
 	patch, err := buildJSONPatch(pod, testMountPath)
