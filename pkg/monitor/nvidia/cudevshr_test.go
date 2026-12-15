@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	v0 "github.com/Project-HAMi/kai-resource-isolator/pkg/monitor/nvidia/v0"
 	v1 "github.com/Project-HAMi/kai-resource-isolator/pkg/monitor/nvidia/v1"
 
 	corev1 "k8s.io/api/core/v1"
@@ -170,6 +171,23 @@ func TestLoadCacheDirUsageCache(t *testing.T) {
 
 // TestLoadCacheDirReadOnly: the cache dir is writable by every workload, so
 // the monitor maps caches read-only and refuses a symlinked usage.cache.
+func TestLoadCacheFileLegacyV0(t *testing.T) {
+	path := filepath.Join(t.TempDir(), usageCacheFileName)
+	buf := make([]byte, legacyV0CacheSize)
+	binary.LittleEndian.PutUint32(buf, uint32(SharedRegionMagicFlag))
+	if err := os.WriteFile(path, buf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	usage, err := loadCacheFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unmap(t, usage)
+	if _, ok := usage.Info.(v0.Spec); !ok {
+		t.Errorf("a %d byte cache was read as %T, want v0.Spec", legacyV0CacheSize, usage.Info)
+	}
+}
+
 func TestLoadCacheDirReadOnly(t *testing.T) {
 	root := t.TempDir()
 	dir := writeV1UsageCache(t, root, "uid-1_trainer", true)

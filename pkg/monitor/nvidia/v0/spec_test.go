@@ -17,6 +17,7 @@ limitations under the License.
 package v0
 
 import (
+	"runtime"
 	"testing"
 )
 
@@ -334,5 +335,22 @@ func TestSpec_LastKernelTime(t *testing.T) {
 				t.Errorf("LastKernelTime() = %d, want %d", actual, tt.expected)
 			}
 		})
+	}
+}
+
+// The process table is 1.2 MB, so a read must not copy it to the stack.
+func TestSpec_ReadsInPlace(t *testing.T) {
+	s := Spec{sr: &sharedRegionT{}}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	done := make(chan struct{})
+	go func() {
+		s.DeviceMemoryTotal(0)
+		runtime.ReadMemStats(&after)
+		close(done)
+	}()
+	<-done
+	if after.StackInuse > before.StackInuse+512<<10 {
+		t.Errorf("DeviceMemoryTotal grew the stack from %d to %d bytes", before.StackInuse, after.StackInuse)
 	}
 }

@@ -94,8 +94,8 @@ func (s Spec) DeviceNum() int {
 // DeviceMemoryContextSize returns total context memory usage for device idx across all procs.
 func (s Spec) DeviceMemoryContextSize(idx int) uint64 {
 	v := uint64(0)
-	for _, p := range s.sr.procs {
-		v += p.used[idx].contextSize
+	for i := range s.sr.procs {
+		v += s.sr.procs[i].used[idx].contextSize
 	}
 	return v
 }
@@ -103,8 +103,8 @@ func (s Spec) DeviceMemoryContextSize(idx int) uint64 {
 // DeviceMemoryModuleSize returns total module memory usage for device idx across all procs.
 func (s Spec) DeviceMemoryModuleSize(idx int) uint64 {
 	v := uint64(0)
-	for _, p := range s.sr.procs {
-		v += p.used[idx].moduleSize
+	for i := range s.sr.procs {
+		v += s.sr.procs[i].used[idx].moduleSize
 	}
 	return v
 }
@@ -112,8 +112,8 @@ func (s Spec) DeviceMemoryModuleSize(idx int) uint64 {
 // DeviceMemoryBufferSize returns total buffer memory usage for device idx across all procs.
 func (s Spec) DeviceMemoryBufferSize(idx int) uint64 {
 	v := uint64(0)
-	for _, p := range s.sr.procs {
-		v += p.used[idx].bufferSize
+	for i := range s.sr.procs {
+		v += s.sr.procs[i].used[idx].bufferSize
 	}
 	return v
 }
@@ -121,8 +121,8 @@ func (s Spec) DeviceMemoryBufferSize(idx int) uint64 {
 // DeviceMemoryTotal returns total memory usage for device idx across all procs.
 func (s Spec) DeviceMemoryTotal(idx int) uint64 {
 	v := uint64(0)
-	for _, p := range s.sr.procs {
-		v += p.used[idx].total
+	for i := range s.sr.procs {
+		v += s.sr.procs[i].used[idx].total
 	}
 	return v
 }
@@ -130,8 +130,8 @@ func (s Spec) DeviceMemoryTotal(idx int) uint64 {
 // DeviceSmUtil returns total SM utilization for device idx across all procs.
 func (s Spec) DeviceSmUtil(idx int) uint64 {
 	v := uint64(0)
-	for _, p := range s.sr.procs {
-		v += p.deviceUtil[idx].smUtil
+	for i := range s.sr.procs {
+		v += s.sr.procs[i].deviceUtil[idx].smUtil
 	}
 	return v
 }
