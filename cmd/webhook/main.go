@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -14,13 +15,16 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -49,6 +53,10 @@ const (
 	cacheDirExpr = "$(" + envPodUID + ")_$(" + envContainerName + ")"
 	// maxBodyBytes matches the API server's 3 MiB request limit.
 	maxBodyBytes = 3 << 20
+	// drainDelay and shutdownTimeout together stay below the default 30s
+	// termination grace period.
+	drainDelay      = 5 * time.Second
+	shutdownTimeout = 15 * time.Second
 )
 
 func main() {
@@ -73,7 +81,6 @@ func main() {
 		os.Exit(1)
 	}
 	srv := &http.Server{
-		Addr:              *listen,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig:         &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12},
@@ -82,10 +89,40 @@ func main() {
 	}
 	log.Printf("webhook starting listen=%s containerVgpuMount=%s annotationKeys=%s|%s", *listen, *containerMount, gpuFractionKey, gpuMemoryKey)
 
-	if err := srv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "listen: %v\n", err)
+		os.Exit(1)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	if err := serve(ctx, srv, ln, drainDelay); err != nil {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// serve runs srv until ctx ends. It then keeps accepting requests for drain,
+// because the API server is still routed here until the endpoint removal has
+// reached every node, and finishes the open ones. With failurePolicy Ignore, a
+// request lost here admits the pod without a memory limit.
+func serve(ctx context.Context, srv *http.Server, ln net.Listener, drain time.Duration) error {
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ServeTLS(ln, "", "") }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Printf("webhook stopping, draining for %s", drain)
+	select {
+	case err := <-errc:
+		return err
+	case <-time.After(drain):
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
 }
 
 // certReloader serves the key pair on disk and reloads it when the cert file
