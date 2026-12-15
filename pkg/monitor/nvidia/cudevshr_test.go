@@ -426,6 +426,16 @@ func TestUpdateDiscoversUsageCacheDirs(t *testing.T) {
 
 // TestUpdateRemovesOrphanCaches covers cleanup once the pod UID is gone and the
 // cache dir is older than the resync grace window.
+func TestParseResyncInterval(t *testing.T) {
+	for v, want := range map[string]time.Duration{
+		"": 5 * time.Minute, "30s": 30 * time.Second, "x": 5 * time.Minute, "0": 5 * time.Minute, "0s": 5 * time.Minute, "-1m": 5 * time.Minute,
+	} {
+		if got := parseResyncInterval(v); got != want {
+			t.Errorf("parseResyncInterval(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
 func TestUpdateRemovesOrphanCaches(t *testing.T) {
 	root := t.TempDir()
 	dir := writeV1UsageCache(t, root, "uid-gone_trainer", true)
