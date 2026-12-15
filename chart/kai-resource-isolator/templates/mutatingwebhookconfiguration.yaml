@@ -44,3 +44,34 @@ webhooks:
         scope: '*'
     sideEffects: None
     timeoutSeconds: 10
+  ## Only checks containers added to a running pod, e.g. by kubectl debug. No
+  ## objectSelector: a pod owner can add the ignore label to a running pod.
+  - name: ephemeral.vgpu.lib.kai-resource-isolator.io
+    admissionReviewVersions:
+      - v1
+    clientConfig:
+      service:
+        name: {{ include "kai-resource-isolator.webhook.fullname" . }}
+        namespace: {{ include "kai-resource-isolator.namespace" . }}
+        path: /mutate
+        port: {{ .Values.service.port }}
+    failurePolicy: {{ .Values.webhook.failurePolicy }}
+    matchPolicy: Equivalent
+    namespaceSelector:
+      matchExpressions:
+        - key: kai-resource-isolator.io/webhook
+          operator: NotIn
+          values:
+            - ignore
+    rules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - UPDATE
+        resources:
+          - pods/ephemeralcontainers
+        scope: '*'
+    sideEffects: None
+    timeoutSeconds: 10

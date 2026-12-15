@@ -15,8 +15,10 @@ import (
 	"testing"
 
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
+	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const (
@@ -692,5 +694,49 @@ func TestHandleMutate_RejectsOversizedBody(t *testing.T) {
 	handleMutate(rec, httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(review)), testMountPath)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d for a normal review, want 200", rec.Code)
+	}
+}
+
+func TestHandleMutate_EphemeralContainers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mount   string
+		allowed bool
+	}{
+		"library dir": {volumeName, false},
+		"preload":     {volumeNamePreload, false},
+		"caches":      {volumeNameContainers, false},
+		"own volume":  {"data", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The opt-out can be set on a running pod, so it must not matter.
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{gpuMemoryKey: "1024", injectAnnotationKey: "false"}},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "main"}},
+					EphemeralContainers: []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+						Name: "debug", VolumeMounts: []corev1.VolumeMount{{Name: tc.mount, MountPath: "/x"}},
+					}}},
+				},
+			}
+			raw, err := json.Marshal(pod)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(admissionv1.AdmissionReview{Request: &admissionv1.AdmissionRequest{
+				UID: "u", SubResource: "ephemeralcontainers", Object: runtime.RawExtension{Raw: raw},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			handleMutate(rec, httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(body)), testMountPath)
+			var got admissionv1.AdmissionReview
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Response.Allowed != tc.allowed || got.Response.Patch != nil {
+				t.Errorf("allowed = %v with patch %q, want %v without a patch", got.Response.Allowed, got.Response.Patch, tc.allowed)
+			}
+		})
 	}
 }

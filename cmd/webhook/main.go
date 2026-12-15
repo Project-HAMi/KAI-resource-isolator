@@ -207,6 +207,17 @@ func handleMutate(w http.ResponseWriter, r *http.Request, containerMount string)
 		return
 	}
 
+	// Before the opt-out: a pod owner can add the annotation to a running pod.
+	if review.Request.SubResource == "ephemeralcontainers" {
+		if err := checkEphemeralContainers(&pod); err != nil {
+			log.Printf("mutate uid=%s ns=%s pod=%s rejected: %v", review.Request.UID, pod.Namespace, pod.Name, err)
+			resp.Result = &metav1.Status{Message: err.Error(), Code: http.StatusForbidden}
+			resp.Allowed = false
+		}
+		writeAdmission(w, &review, resp)
+		return
+	}
+
 	if pod.Annotations != nil && strings.EqualFold(pod.Annotations[injectAnnotationKey], "false") {
 		log.Printf("mutate uid=%s ns=%s pod=%s skipped: annotation %s=false", review.Request.UID, pod.Namespace, pod.Name, injectAnnotationKey)
 		writeAdmission(w, &review, resp)
@@ -413,9 +424,19 @@ func checkReservedNames(pod *corev1.Pod, target *corev1.Container, vols []corev1
 			return err
 		}
 	}
-	for i := range pod.Spec.EphemeralContainers {
-		if err := check((*corev1.Container)(&pod.Spec.EphemeralContainers[i].EphemeralContainerCommon)); err != nil {
-			return err
+	return nil
+}
+
+// checkEphemeralContainers rejects an ephemeral container that mounts an
+// injected volume. These are added to a running pod, so checkReservedNames never
+// sees them, and such a mount is the writable host directory: the container
+// could replace libvgpu.so for every GPU pod on the node.
+func checkEphemeralContainers(pod *corev1.Pod) error {
+	for _, c := range pod.Spec.EphemeralContainers {
+		for _, m := range c.VolumeMounts {
+			if isReservedName(m.Name) {
+				return fmt.Errorf("ephemeral container %s mounts %s, which is reserved for kai-resource-isolator", c.Name, m.Name)
+			}
 		}
 	}
 	return nil

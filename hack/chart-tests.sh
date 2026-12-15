@@ -293,6 +293,19 @@ check_monitor_unprivileged() {
 	fi
 }
 
+# check_ephemeral_webhook: ephemeral containers reach the webhook, and no label
+# on the pod can turn that off.
+check_ephemeral_webhook() {
+	name='ephemeral containers are checked whatever the pod labels are'
+	render --show-only templates/mutatingwebhookconfiguration.yaml
+	entry="$(awk '/^  - name: / { on = /ephemeral/ } on' "$rendered")"
+	if [ "$render_status" -eq 0 ] && grep -q 'pods/ephemeralcontainers' <<<"$entry" && ! grep -q objectSelector <<<"$entry"; then
+		pass "$name"
+	else
+		fail "$name" "$entry"
+	fi
+}
+
 # check_servicemonitor: the ServiceMonitor only renders when the cluster has the
 # CRD, and it must keep the workload labels the monitor sets.
 check_servicemonitor() {
@@ -363,6 +376,7 @@ check_libsync_scope
 check_libsync_install
 check_certgen_image
 check_hook_names
+check_ephemeral_webhook
 check_servicemonitor
 check_webhook_restricted
 check_monitor_unprivileged
