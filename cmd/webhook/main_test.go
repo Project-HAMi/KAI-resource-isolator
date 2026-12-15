@@ -6,8 +6,11 @@ SPDX-License-Identifier: Apache-2.0
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -595,5 +598,21 @@ func assertNotContains(t *testing.T, s, substr string) {
 	t.Helper()
 	if strings.Contains(s, substr) {
 		t.Fatalf("patch should not contain %q:\n%s", substr, s)
+	}
+}
+
+func TestHandleMutate_RejectsOversizedBody(t *testing.T) {
+	review := []byte(`{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"u","object":{"metadata":{"name":"p"}}}}`)
+	body := append(review, bytes.Repeat([]byte(" "), maxBodyBytes)...)
+	rec := httptest.NewRecorder()
+	handleMutate(rec, httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(body)), testMountPath)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusRequestEntityTooLarge)
+	}
+
+	rec = httptest.NewRecorder()
+	handleMutate(rec, httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(review)), testMountPath)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d for a normal review, want 200", rec.Code)
 	}
 }

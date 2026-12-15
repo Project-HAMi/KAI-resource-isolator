@@ -9,6 +9,7 @@ package main
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -38,6 +39,8 @@ const (
 	envContainerName            = "CONTAINER_NAME"
 	envContainerVgpuMount       = "CONTAINER_VGPU_MOUNT"
 	vgpuLockPath                = "/tmp/vgpulock"
+	// maxBodyBytes matches the API server's 3 MiB request limit.
+	maxBodyBytes = 3 << 20
 )
 
 func main() {
@@ -66,6 +69,8 @@ func main() {
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig:         &tls.Config{GetCertificate: certs.get, MinVersion: tls.VersionTLS12},
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
 	}
 	log.Printf("webhook starting listen=%s containerVgpuMount=%s annotationKeys=%s|%s", *listen, *containerMount, gpuFractionKey, gpuMemoryKey)
 
@@ -119,10 +124,15 @@ func handleMutate(w http.ResponseWriter, r *http.Request, containerMount string)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		log.Printf("mutate read body failed: %v", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		code := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			code = http.StatusRequestEntityTooLarge
+		}
+		http.Error(w, err.Error(), code)
 		return
 	}
 	var review admissionv1.AdmissionReview
