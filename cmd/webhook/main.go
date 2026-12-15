@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ const (
 	envPodUID                   = "POD_UID"
 	envContainerName            = "CONTAINER_NAME"
 	envContainerVgpuMount       = "CONTAINER_VGPU_MOUNT"
+	envSharedCache              = "CUDA_DEVICE_MEMORY_SHARED_CACHE"
 	vgpuLockPath                = "/tmp/vgpulock"
 	// maxBodyBytes matches the API server's 3 MiB request limit.
 	maxBodyBytes = 3 << 20
@@ -308,7 +310,7 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	}
 
 	if metricsEnabled {
-		ops = appendMetricsEnvIfMissing(ops, specField, target.index, c, c.Name, containerMount)
+		ops = appendMetricsEnv(ops, specField, target.index, c, c.Name, containerMount)
 	}
 
 	if len(ops) == 0 {
@@ -360,32 +362,49 @@ func hostPathVolume(name, hostPath string) map[string]interface{} {
 	}
 }
 
-func appendMetricsEnvIfMissing(ops []map[string]interface{}, containerField string, index int, c *corev1.Container, containerName, containerMount string) []map[string]interface{} {
+// appendMetricsEnv sets the variables libvgpu builds its shared-region path
+// from. The webhook owns them on the fraction container: a value set by the
+// workload could point libvgpu at another pod's region, so other copies are
+// removed and CUDA_DEVICE_MEMORY_SHARED_CACHE, which overrides the path, is
+// dropped.
+func appendMetricsEnv(ops []map[string]interface{}, containerField string, index int, c *corev1.Container, containerName, containerMount string) []map[string]interface{} {
 	basePath := fmt.Sprintf("/spec/%s/%d/env", containerField, index)
+	want := []corev1.EnvVar{
+		{Name: envPodUID, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "metadata.uid"}}},
+		{Name: envContainerName, Value: containerName},
+		{Name: envContainerVgpuMount, Value: containerMount},
+	}
+
+	kept := make(map[string]bool, len(want))
+	var remove []int
+	for j, e := range c.Env {
+		if e.Name == envSharedCache {
+			remove = append(remove, j)
+			continue
+		}
+		for _, w := range want {
+			if e.Name != w.Name {
+				continue
+			}
+			if !kept[w.Name] && reflect.DeepEqual(e, w) {
+				kept[w.Name] = true
+			} else {
+				remove = append(remove, j)
+			}
+		}
+	}
+	for i := len(remove) - 1; i >= 0; i-- {
+		ops = append(ops, map[string]interface{}{
+			"op":   "remove",
+			"path": fmt.Sprintf("%s/%d", basePath, remove[i]),
+		})
+	}
 
 	var newEnvs []interface{}
-	if !hasEnvVar(c, envPodUID) {
-		newEnvs = append(newEnvs, map[string]interface{}{
-			"name": envPodUID,
-			"valueFrom": map[string]interface{}{
-				"fieldRef": map[string]interface{}{
-					"apiVersion": "v1",
-					"fieldPath":  "metadata.uid",
-				},
-			},
-		})
-	}
-	if !hasEnvVar(c, envContainerName) {
-		newEnvs = append(newEnvs, map[string]interface{}{
-			"name":  envContainerName,
-			"value": containerName,
-		})
-	}
-	if !hasEnvVar(c, envContainerVgpuMount) {
-		newEnvs = append(newEnvs, map[string]interface{}{
-			"name":  envContainerVgpuMount,
-			"value": containerMount,
-		})
+	for _, w := range want {
+		if !kept[w.Name] {
+			newEnvs = append(newEnvs, w)
+		}
 	}
 	if len(newEnvs) == 0 {
 		return ops
@@ -428,15 +447,6 @@ func hasVolume(pod *corev1.Pod, name string) bool {
 func hasMount(c *corev1.Container, volName, mountPath, subPath string) bool {
 	for _, m := range c.VolumeMounts {
 		if m.Name == volName && m.MountPath == mountPath && m.SubPath == subPath {
-			return true
-		}
-	}
-	return false
-}
-
-func hasEnvVar(c *corev1.Container, name string) bool {
-	for _, e := range c.Env {
-		if e.Name == name {
 			return true
 		}
 	}
