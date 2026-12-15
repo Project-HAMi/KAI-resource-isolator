@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -391,9 +392,9 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 		[]corev1.Container{{
 			Name: "main",
 			Env: []corev1.EnvVar{
-				{Name: envPodUID},
-				{Name: envContainerName},
-				{Name: envContainerVgpuMount},
+				{Name: envPodUID, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "metadata.uid"}}},
+				{Name: envContainerName, Value: "main"},
+				{Name: envContainerVgpuMount, Value: testMountPath},
 			},
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: volumeName, MountPath: testMountPath},
@@ -416,6 +417,69 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 	}
 	if patch != nil {
 		t.Errorf("expected nil patch when everything already present, got %s", patch)
+	}
+}
+
+// applyPatch returns the pod as the API server stores it after the patch.
+func applyPatch(t *testing.T, pod *corev1.Pod, patch []byte) *corev1.Pod {
+	t.Helper()
+	raw, err := json.Marshal(pod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := jsonpatch.DecodePatch(patch)
+	if err != nil {
+		t.Fatalf("decode patch: %v", err)
+	}
+	out, err := p.Apply(raw)
+	if err != nil {
+		t.Fatalf("apply patch: %v", err)
+	}
+	var patched corev1.Pod
+	if err := json.Unmarshal(out, &patched); err != nil {
+		t.Fatal(err)
+	}
+	return &patched
+}
+
+// A workload must not choose the variables libvgpu builds its shared-region
+// path from: with another pod's UID it would attach to that pod's region.
+func TestBuildJSONPatch_OverridesCachePathEnv(t *testing.T) {
+	pod := makePod(
+		map[string]string{gpuFractionKey: "0.5"},
+		[]corev1.Container{{
+			Name: "main",
+			Env: []corev1.EnvVar{
+				{Name: "KEEP", Value: "1"},
+				{Name: envPodUID, Value: "victim-uid"},
+				{Name: envSharedCache, Value: "/usr/local/vgpu/containers/victim-uid_main/usage.cache"},
+				{Name: envContainerName, Value: "victim"},
+				{Name: envContainerVgpuMount, Value: "/tmp/elsewhere"},
+				{Name: envPodUID, Value: "victim-uid"},
+			},
+		}},
+		nil,
+	)
+	patch, err := buildJSONPatch(pod, testMountPath)
+	if err != nil {
+		t.Fatalf("buildJSONPatch() error = %v", err)
+	}
+	got := map[string][]corev1.EnvVar{}
+	for _, e := range applyPatch(t, pod, patch).Spec.Containers[0].Env {
+		got[e.Name] = append(got[e.Name], e)
+	}
+	if len(got["KEEP"]) != 1 || len(got[envSharedCache]) != 0 {
+		t.Errorf("unrelated env must stay and %s must go: %+v", envSharedCache, got)
+	}
+	uid := got[envPodUID]
+	if len(uid) != 1 || uid[0].ValueFrom == nil || uid[0].ValueFrom.FieldRef.FieldPath != "metadata.uid" {
+		t.Errorf("%s = %+v, want one fieldRef to metadata.uid", envPodUID, uid)
+	}
+	if n := got[envContainerName]; len(n) != 1 || n[0].Value != "main" {
+		t.Errorf("%s = %+v, want main", envContainerName, n)
+	}
+	if m := got[envContainerVgpuMount]; len(m) != 1 || m[0].Value != testMountPath {
+		t.Errorf("%s = %+v, want %s", envContainerVgpuMount, m, testMountPath)
 	}
 }
 
