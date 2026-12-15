@@ -81,9 +81,9 @@ webhook:
   ## drains, so the PodDisruptionBudget and the pod anti-affinity only render
   ## when replicaCount > 1. Chart upgrades are not what the extra replica and
   ## the PodDisruptionBudget are for: the default RollingUpdate strategy
-  ## (maxUnavailable 0, maxSurge 1) starts the replacement pod before the old
-  ## one is removed, at any replicaCount, as long as the new pod becomes
-  ## ready.
+  ## (25% maxUnavailable, rounded down, and 25% maxSurge, rounded up) starts
+  ## the replacement pod before an old one is removed up to 3 replicas. From 4
+  ## replicas on, some old pods may stop first, while the rest keep serving.
   replicaCount: 1
   ## Precedence when replicaCount > 1: maxUnavailable, then minAvailable, then
   ## the chart default of 1. An availability value is only used when it is a
