@@ -6,10 +6,10 @@ CHART := chart/kai-resource-isolator
 .PHONY: all
 all: verify
 
-## test: run the Go unit tests
+## test: run the Go unit tests with the race detector
 .PHONY: test
 test:
-	go test ./...
+	go test -race ./...
 
 ## lint: run golangci-lint (needs golangci-lint on PATH, e.g. ~/go/bin/golangci-lint)
 .PHONY: lint
