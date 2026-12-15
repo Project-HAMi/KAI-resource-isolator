@@ -2,7 +2,7 @@
 
 > GPU memory isolation for [KAI-Scheduler](https://github.com/NVIDIA/KAI-Scheduler) GPU-sharing workloads, powered by [HAMi-core](https://github.com/Project-HAMi/HAMi-core).
 
-`kai-resource-isolator` enforces a **hard GPU memory limit per container**. KAI-Scheduler lets a Pod request a share of a GPU through `gpu-fraction` or `gpu-memory` annotations (e.g. `gpu-memory: "4096"` for 4096 MiB), but without memory isolation a container can still allocate the full GPU memory at the CUDA level. This project closes that gap: it injects [HAMi-core](https://github.com/Project-HAMi/HAMi-core)'s `libvgpu.so` into GPU-sharing Pods so that CUDA memory allocation calls are intercepted and capped at the amount the Pod was allocated.
+`kai-resource-isolator` enforces a **GPU memory limit per container**. KAI-Scheduler lets a Pod request a share of a GPU through `gpu-fraction` or `gpu-memory` annotations (e.g. `gpu-memory: "4096"` for 4096 MiB), but without memory isolation a container can still allocate the full GPU memory at the CUDA level. This project closes that gap: it injects [HAMi-core](https://github.com/Project-HAMi/HAMi-core)'s `libvgpu.so` into GPU-sharing Pods so that CUDA memory allocation calls are intercepted and capped at the amount the Pod was allocated.
 
 ## How it works
 
@@ -26,7 +26,7 @@ flowchart TD
     POD["GPU-sharing Pod"]
     CNT["Container starts"]
     LIB["libvgpu.so (HAMi-core)<br/>on host: /usr/local/vgpu"]
-    LIMIT(["Per-container<br/>hard VRAM limit"])
+    LIMIT(["Per-container<br/>VRAM limit"])
 
     subgraph iso["kai-resource-isolator"]
       DS["DaemonSet — libsync<br/>syncs libvgpu.so to GPU nodes"]
@@ -85,6 +85,20 @@ The webhook adds hostPath volumes to GPU-sharing Pods, so their namespace must a
 
 > Chart versions carry a `-chart` suffix (e.g. `1.1.0-chart`). See all available versions at [projecthami/kai-resource-isolator](https://hub.docker.com/r/projecthami/kai-resource-isolator/tags) on Docker Hub.
 
+## What the limit does not cover
+
+The limit applies to Pods the webhook has injected. It keeps cooperating workloads within their share and is not a security boundary against the author of a Pod: the Pod annotation `kai-resource-isolator.io/inject: "false"` and the label `kai-resource-isolator.io/webhook: ignore`, on the Pod or its namespace, both turn injection off. If tenants must not opt out, reject that annotation and label with an admission policy.
+
+`webhook.failurePolicy` is `Ignore` by default, so a GPU-sharing Pod created while the webhook is unreachable starts without a limit. With `Fail` the API server rejects it instead, but also rejects every other new Pod in the cluster, `kube-system` included, unless the Pod or its namespace carries the `ignore` label. Before setting `Fail`, run at least two webhook replicas and label `kube-system`:
+
+```bash
+kubectl label namespace kube-system kai-resource-isolator.io/webhook=ignore
+helm upgrade kai-resource-isolator oci://docker.io/projecthami/kai-resource-isolator \
+  --namespace kai-resource-isolator --reuse-values \
+  --set webhook.failurePolicy=Fail --set webhook.replicaCount=2 \
+  --version 1.1.0-chart
+```
+
 ## Per-container VRAM metrics
 
 `kai-vgpu-monitor` is a DaemonSet that reads the shared-memory cache `libvgpu.so` writes for each GPU container and exposes HAMi-compatible gauges: `hami_vgpu_memory_used_bytes`, `hami_vgpu_memory_limit_bytes`, `hami_container_device_utilization_ratio`, and more.
@@ -101,6 +115,7 @@ Tune these Helm values for your environment:
 | --- | --- | --- |
 | `commonLabels` | `{}` | Labels added to every chart-managed resource and to pod templates (not selectors) |
 | `paths.containerVgpuMount` | `/usr/local/vgpu` | Mount path inside Pods; must match the DaemonSet install path and `ld.so.preload` |
+| `webhook.failurePolicy` | `Ignore` | `Fail` rejects Pods while the webhook is unreachable, see [above](#what-the-limit-does-not-cover) |
 | `monitor.nodeSelector` | `nvidia.com/gpu.present: "true"` | Restricts the monitor DaemonSet to GPU nodes |
 | `monitor.runtimeClassName` | `""` | Set to `nvidia` if NVML needs the NVIDIA runtime handler |
 
