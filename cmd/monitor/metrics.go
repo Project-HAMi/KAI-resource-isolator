@@ -452,7 +452,9 @@ func (cc ClusterManagerCollector) collectContainerMetrics(ch chan<- prometheus.M
 		}
 		sendLegacyMetric(ch, legacyCtrvGPUlimitdesc, prometheus.GaugeValue, float64(memoryLimit), metricLabels...)
 
-		memoryOffset := memoryTotal - memoryContextSize - memoryModuleSize - memoryBufferSize
+		// libvgpu updates the counters while they are read here, so the parts
+		// can add up to more than the total; the difference must not wrap.
+		memoryOffset := memoryTotal - min(memoryTotal, memoryContextSize+memoryModuleSize+memoryBufferSize)
 		memoryLabels := append(metricLabels, fmt.Sprint(memoryContextSize), fmt.Sprint(memoryModuleSize), fmt.Sprint(memoryBufferSize), fmt.Sprint(memoryOffset))
 		if err := sendMetric(ch, ctrDeviceMemorydesc, prometheus.GaugeValue, float64(memoryTotal), memoryLabels...); err != nil {
 			klog.Errorf("Failed to send device memory desc: %v", err)
