@@ -315,7 +315,7 @@ check_libsync_install() {
 	name='libsync installs by rename and repairs an ld.so.preload directory'
 	render --show-only templates/daemonset.yaml
 	t="$workdir/libsync"
-	mkdir -p "$t/art" "$t/cfg" "$t/host/ld.so.preload" "$t/host/containers/uid_main" "$t/lock"
+	mkdir -p "$t/art" "$t/cfg" "$t/host/ld.so.preload" "$t/host/containers/uid_main"
 	chmod 0755 "$t/host/containers/uid_main"
 	printf new >"$t/art/libvgpu.so"
 	printf '/usr/local/vgpu/libvgpu.so\n' >"$t/cfg/ld.so.preload"
@@ -324,7 +324,7 @@ check_libsync_install() {
 	awk '
 		/^[[:space:]]*- \|[[:space:]]*$/ { match($0, /^[[:space:]]*/); ind = RLENGTH + 2; on = 1; next }
 		on { match($0, /^[[:space:]]*/); if ($0 != "" && RLENGTH < ind) exit; print substr($0, ind + 1) }
-	' "$rendered" | sed -e "s#/host-vgpulock#$t/lock#g" -e "s#/host-vgpu#$t/host#g" \
+	' "$rendered" | sed -e "s#/host-vgpu#$t/host#g" \
 		-e "s#/artifacts/#$t/art/#g" -e "s#/config/#$t/cfg/#g" -e '/exec sleep infinity/d' >"$t/run.sh"
 	out="$(sh "$t/run.sh" 2>&1)" || {
 		fail "$name" "script failed: $out"

@@ -37,7 +37,6 @@ const (
 	volumeName                  = "kai-resource-isolator-vgpu"
 	volumeNamePreload           = "kai-resource-isolator-preload"
 	volumeNameContainers        = "kai-resource-isolator-containers"
-	volumeNameVgpulock          = "kai-resource-isolator-vgpulock"
 	injectAnnotationKey         = "kai-resource-isolator.io/inject"
 	gpuFractionKey              = "gpu-fraction"
 	gpuMemoryKey                = "gpu-memory"
@@ -46,7 +45,6 @@ const (
 	envContainerName            = "CONTAINER_NAME"
 	envContainerVgpuMount       = "CONTAINER_VGPU_MOUNT"
 	envSharedCache              = "CUDA_DEVICE_MEMORY_SHARED_CACHE"
-	vgpuLockPath                = "/tmp/vgpulock"
 	preloadFileName             = "ld.so.preload"
 	usageCacheFileName          = "usage.cache"
 	// cacheDirExpr is the {podUID}_{containerName} directory the monitor reads.
@@ -276,16 +274,12 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 		{Name: volumeNamePreload, MountPath: "/etc/" + preloadFileName, ReadOnly: true},
 	}
 	if metricsEnabled {
-		vols = append(vols,
-			hostPathVolume(volumeNameContainers, containersMountPath, corev1.HostPathDirectoryOrCreate),
-			hostPathVolume(volumeNameVgpulock, vgpuLockPath, corev1.HostPathDirectoryOrCreate),
-		)
+		vols = append(vols, hostPathVolume(volumeNameContainers, containersMountPath, corev1.HostPathDirectoryOrCreate))
 		mounts = append(mounts,
 			// Only the container's own directory: the limit is read from the
 			// cache file, so the whole host directory would let a workload
 			// change the limit of other pods.
 			corev1.VolumeMount{Name: volumeNameContainers, MountPath: containersMountPath, SubPathExpr: cacheDirExpr},
-			corev1.VolumeMount{Name: volumeNameVgpulock, MountPath: vgpuLockPath},
 		)
 	}
 	c := target.container
@@ -428,7 +422,7 @@ func checkReservedNames(pod *corev1.Pod, target *corev1.Container, vols []corev1
 }
 
 func isReservedName(name string) bool {
-	return name == volumeName || name == volumeNamePreload || name == volumeNameContainers || name == volumeNameVgpulock
+	return name == volumeName || name == volumeNamePreload || name == volumeNameContainers
 }
 
 // appendMetricsEnv sets the variables the cache directory mount is named from

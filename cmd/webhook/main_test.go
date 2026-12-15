@@ -147,8 +147,8 @@ func TestBuildJSONPatch_SingleContainer(t *testing.T) {
 	if err := json.Unmarshal(volOps[0].Value, &vols); err != nil {
 		t.Fatalf("failed to decode volumes value: %v", err)
 	}
-	if len(vols) != 4 {
-		t.Errorf("expected 4 volumes (vgpu + preload + containers + vgpulock), got %d", len(vols))
+	if len(vols) != 3 {
+		t.Errorf("expected 3 volumes (vgpu + preload + containers), got %d", len(vols))
 	}
 
 	mountOps := opsForPath(ops, "/spec/containers/0/volumeMounts")
@@ -159,8 +159,8 @@ func TestBuildJSONPatch_SingleContainer(t *testing.T) {
 	if err := json.Unmarshal(mountOps[0].Value, &mounts); err != nil {
 		t.Fatalf("failed to decode mounts value: %v", err)
 	}
-	if len(mounts) != 4 {
-		t.Errorf("expected 4 mounts (dir + preload + containers + vgpulock), got %d", len(mounts))
+	if len(mounts) != 3 {
+		t.Errorf("expected 3 mounts (dir + preload + containers), got %d", len(mounts))
 	}
 
 	envOps := opsForPath(ops, "/spec/containers/0/env")
@@ -208,8 +208,8 @@ func TestBuildJSONPatch_MultiContainer_OnlyFractionContainer(t *testing.T) {
 	if err := json.Unmarshal(mountOps[0].Value, &mounts); err != nil {
 		t.Fatalf("failed to decode mounts value: %v", err)
 	}
-	if len(mounts) != 4 {
-		t.Errorf("fraction container (index 1): expected 4 mounts, got %d", len(mounts))
+	if len(mounts) != 3 {
+		t.Errorf("fraction container (index 1): expected 3 mounts, got %d", len(mounts))
 	}
 	envOps := opsForPath(ops, "/spec/containers/1/env")
 	if len(envOps) != 1 {
@@ -250,8 +250,8 @@ func TestBuildJSONPatch_NoContainerNameAnnotation_DefaultsToFirstContainer(t *te
 	if err := json.Unmarshal(mountOps[0].Value, &mounts); err != nil {
 		t.Fatalf("failed to decode mounts value: %v", err)
 	}
-	if len(mounts) != 4 {
-		t.Errorf("containers[0]: expected 4 mounts, got %d", len(mounts))
+	if len(mounts) != 3 {
+		t.Errorf("containers[0]: expected 3 mounts, got %d", len(mounts))
 	}
 	if mountOps := opsForPath(ops, "/spec/containers/1/volumeMounts"); len(mountOps) != 0 {
 		t.Errorf("containers[1]: expected 0 mount ops, got %d", len(mountOps))
@@ -284,8 +284,8 @@ func TestBuildJSONPatch_InitContainers_NotInjected(t *testing.T) {
 	if err := json.Unmarshal(mainOps[0].Value, &mounts); err != nil {
 		t.Fatalf("failed to decode mounts value: %v", err)
 	}
-	if len(mounts) != 4 {
-		t.Errorf("expected 4 mounts in combined op on container 0, got %d", len(mounts))
+	if len(mounts) != 3 {
+		t.Errorf("expected 3 mounts in combined op on container 0, got %d", len(mounts))
 	}
 }
 
@@ -335,7 +335,7 @@ func TestBuildJSONPatch_AnnotationNamesInitContainer(t *testing.T) {
 		t.Errorf("regular container: expected 0 mount ops, got %d", len(mainOps))
 	}
 	s := string(patch)
-	if strings.Contains(s, volumeNameContainers) || strings.Contains(s, volumeNameVgpulock) || strings.Contains(s, envPodUID) {
+	if strings.Contains(s, volumeNameContainers) || strings.Contains(s, envPodUID) {
 		t.Fatalf("init fraction target should not get metrics mounts/env: %s", s)
 	}
 }
@@ -417,7 +417,6 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 				{Name: volumeName, MountPath: testMountPath, ReadOnly: true},
 				{Name: volumeNamePreload, MountPath: "/etc/ld.so.preload", ReadOnly: true},
 				{Name: volumeNameContainers, MountPath: testMountPath + "/containers", SubPathExpr: "$(POD_UID)_$(CONTAINER_NAME)"},
-				{Name: volumeNameVgpulock, MountPath: vgpuLockPath},
 			},
 		}},
 		nil,
@@ -426,7 +425,6 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 		hostPathVolume(volumeName, testMountPath, corev1.HostPathDirectoryOrCreate),
 		hostPathVolume(volumeNamePreload, testMountPath+"/ld.so.preload", corev1.HostPathFile),
 		hostPathVolume(volumeNameContainers, testMountPath+"/containers", corev1.HostPathDirectoryOrCreate),
-		hostPathVolume(volumeNameVgpulock, vgpuLockPath, corev1.HostPathDirectoryOrCreate),
 	}
 
 	patch, err := buildJSONPatch(pod, testMountPath)
@@ -519,7 +517,6 @@ func TestBuildJSONPatch_PartialMountsPresent(t *testing.T) {
 		hostPathVolume(volumeName, testMountPath, corev1.HostPathDirectoryOrCreate),
 		hostPathVolume(volumeNamePreload, testMountPath+"/ld.so.preload", corev1.HostPathFile),
 		hostPathVolume(volumeNameContainers, testMountPath+"/containers", corev1.HostPathDirectoryOrCreate),
-		hostPathVolume(volumeNameVgpulock, vgpuLockPath, corev1.HostPathDirectoryOrCreate),
 	}
 
 	patch, err := buildJSONPatch(pod, testMountPath)
@@ -529,8 +526,8 @@ func TestBuildJSONPatch_PartialMountsPresent(t *testing.T) {
 	ops := decodePatch(t, patch)
 
 	mountOps := opsForPath(ops, "/spec/containers/0/volumeMounts/-")
-	if len(mountOps) != 3 {
-		t.Fatalf("expected 3 mount ops (preload + containers + vgpulock), got %d", len(mountOps))
+	if len(mountOps) != 2 {
+		t.Fatalf("expected 2 mount ops (preload + containers), got %d", len(mountOps))
 	}
 	var mount corev1.VolumeMount
 	if err := json.Unmarshal(mountOps[0].Value, &mount); err != nil {
@@ -580,8 +577,8 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if err := json.Unmarshal(volOps[0].Value, &vols); err != nil {
 		t.Fatalf("failed to decode volumes value: %v", err)
 	}
-	if len(vols) != 4 {
-		t.Fatalf("expected 4 volumes in combined op, got %d", len(vols))
+	if len(vols) != 3 {
+		t.Fatalf("expected 3 volumes in combined op, got %d", len(vols))
 	}
 	vol := vols[0]
 	if vol.Name != volumeName {
@@ -601,9 +598,6 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if vols[2].Name != volumeNameContainers || vols[2].HostPath == nil || vols[2].HostPath.Path != testMountPath+"/containers" {
 		t.Errorf("containers volume = %+v", vols[2])
 	}
-	if vols[3].Name != volumeNameVgpulock || vols[3].HostPath == nil || vols[3].HostPath.Path != vgpuLockPath {
-		t.Errorf("vgpulock volume = %+v", vols[3])
-	}
 
 	mountOps := opsForPath(ops, "/spec/containers/0/volumeMounts")
 	if len(mountOps) != 1 {
@@ -613,10 +607,10 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if err := json.Unmarshal(mountOps[0].Value, &mounts); err != nil {
 		t.Fatalf("failed to decode mounts value: %v", err)
 	}
-	if len(mounts) != 4 {
-		t.Fatalf("expected 4 mounts in combined op, got %d", len(mounts))
+	if len(mounts) != 3 {
+		t.Fatalf("expected 3 mounts in combined op, got %d", len(mounts))
 	}
-	dir, preload, containers, lock := mounts[0], mounts[1], mounts[2], mounts[3]
+	dir, preload, containers := mounts[0], mounts[1], mounts[2]
 	if dir.MountPath != testMountPath || !dir.ReadOnly {
 		t.Errorf("dir mount = %+v, want mountPath %q readOnly=true", dir, testMountPath)
 	}
@@ -625,9 +619,6 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	}
 	if containers.MountPath != testMountPath+"/containers" || containers.SubPathExpr != "$(POD_UID)_$(CONTAINER_NAME)" || containers.ReadOnly {
 		t.Errorf("containers mount = %+v, want only the container's own directory", containers)
-	}
-	if lock.MountPath != vgpuLockPath || lock.ReadOnly {
-		t.Errorf("vgpulock mount = %+v", lock)
 	}
 
 	envOps := opsForPath(ops, "/spec/containers/0/env")
