@@ -243,8 +243,23 @@ fi
 
 printf 'chart-render invariants: %s\n\n' "$CHART_DIR"
 
+# check_libsync_scope: libsync only copies two files, so it must not run
+# privileged or mount the host root.
+check_libsync_scope() {
+	render --show-only templates/daemonset.yaml
+	bad="$(grep -E 'privileged: true|mountPropagation|path: /$' "$rendered" || true)"
+	if [ "$render_status" -ne 0 ]; then
+		fail 'libsync DaemonSet renders' "$(cat "$workdir/stderr")"
+	elif [ -n "$bad" ]; then
+		fail 'libsync is not privileged and does not mount the host root' "$bad"
+	else
+		pass 'libsync is not privileged and does not mount the host root'
+	fi
+}
+
 check_no_pdb
 check_single_pdb_default
+check_libsync_scope
 
 check_invariants 'replicaCount=2 alone' --set webhook.replicaCount=2
 check_invariants 'podDisruptionBudget.maxUnavailable=0' --set-string webhook.podDisruptionBudget.maxUnavailable=0

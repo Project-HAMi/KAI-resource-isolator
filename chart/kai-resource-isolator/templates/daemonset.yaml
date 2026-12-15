@@ -37,8 +37,8 @@ spec:
             - -c
             - |
               set -e
-              DST="/host-root{{ .Values.paths.containerVgpuMount }}"
-              mkdir -p "${DST}/containers" /host-root/tmp/vgpulock
+              DST=/host-vgpu
+              mkdir -p "${DST}/containers"
               cp -f /artifacts/libvgpu.so "${DST}/libvgpu.so"
               cp -f /config/ld.so.preload "${DST}/ld.so.preload"
               chmod 0644 "${DST}/libvgpu.so" "${DST}/ld.so.preload"
@@ -47,16 +47,16 @@ spec:
               # otherwise it logs "Fail to create synthesized container dir ...
               # errno=13" and falls back to the container-local
               # /tmp/cudevshr.cache, which kai-vgpu-monitor never sees.
-              chmod 1777 "${DST}/containers" /host-root/tmp/vgpulock
+              chmod 1777 "${DST}/containers" /host-vgpulock
               echo "HAMi lib sync installed under ${DST}"
               exec sleep infinity
           securityContext:
-            privileged: true
             runAsUser: 0
           volumeMounts:
-            - name: host-root
-              mountPath: /host-root
-              mountPropagation: Bidirectional
+            - name: host-vgpu
+              mountPath: /host-vgpu
+            - name: host-vgpulock
+              mountPath: /host-vgpulock
             - name: ldpreload
               mountPath: /config
               readOnly: true
@@ -65,10 +65,14 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
       volumes:
-        - name: host-root
+        - name: host-vgpu
           hostPath:
-            path: /
-            type: Directory
+            path: {{ .Values.paths.containerVgpuMount }}
+            type: DirectoryOrCreate
+        - name: host-vgpulock
+          hostPath:
+            path: /tmp/vgpulock
+            type: DirectoryOrCreate
         - name: ldpreload
           configMap:
             name: {{ include "kai-resource-isolator.fullname" . }}-ldpreload
