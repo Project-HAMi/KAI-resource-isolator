@@ -11,7 +11,7 @@ ARG LIBVGPU_IMAGE=docker.io/projecthami/kai-resource-isolator:v1.1.0
 
 FROM ${LIBVGPU_IMAGE} AS libvgpu
 
-FROM golang:1.26-bookworm AS go-builder
+FROM golang:1.27-bookworm AS go-builder
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY go.mod go.sum ./
