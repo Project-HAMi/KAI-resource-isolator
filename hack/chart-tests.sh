@@ -295,13 +295,15 @@ check_monitor_unprivileged() {
 
 # check_libsync_install runs the rendered libsync script against a scratch
 # tree: libvgpu.so must be replaced by rename (workloads keep the old inode
-# mapped), and an empty ld.so.preload directory left by a pod that started
-# before libsync must become the file.
+# mapped), an empty ld.so.preload directory left by a pod that started before
+# libsync must become the file, and a cache directory kubelet created before
+# the containers dir was opened must become writable for non-root workloads.
 check_libsync_install() {
 	name='libsync installs by rename and repairs an ld.so.preload directory'
 	render --show-only templates/daemonset.yaml
 	t="$workdir/libsync"
-	mkdir -p "$t/art" "$t/cfg" "$t/host/ld.so.preload" "$t/lock"
+	mkdir -p "$t/art" "$t/cfg" "$t/host/ld.so.preload" "$t/host/containers/uid_main" "$t/lock"
+	chmod 0755 "$t/host/containers/uid_main"
 	printf new >"$t/art/libvgpu.so"
 	printf '/usr/local/vgpu/libvgpu.so\n' >"$t/cfg/ld.so.preload"
 	printf old >"$t/host/libvgpu.so"
@@ -320,6 +322,8 @@ check_libsync_install() {
 		fail "$name" "libvgpu.so was rewritten in place (inode $old_inode -> $new_inode)"
 	elif [ ! -f "$t/host/ld.so.preload" ] || ! cmp -s "$t/cfg/ld.so.preload" "$t/host/ld.so.preload"; then
 		fail "$name" "ld.so.preload is not the installed file: $(ls -ld "$t/host/ld.so.preload")"
+	elif [ "$(ls -ld "$t/host/containers/uid_main" | cut -c1-10)" != drwxrwxrwx ]; then
+		fail "$name" "early cache dir is not writable: $(ls -ld "$t/host/containers/uid_main")"
 	else
 		pass "$name"
 	fi

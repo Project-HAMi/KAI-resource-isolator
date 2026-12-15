@@ -22,12 +22,12 @@
 #   a  libsync copies a non-empty libvgpu.so and a matching ld.so.preload into
 #      {containerVgpuMount} on the node, and the DaemonSet is Ready
 #   b  the MutatingWebhookConfiguration named <release>-mutating injects the three
-#      volumes, the three mounts, POD_UID/CONTAINER_NAME/CONTAINER_VGPU_MOUNT and
-#      an /etc/ld.so.preload referencing libvgpu.so into a gpu-fraction pod
+#      volumes, the three mounts, POD_UID/CONTAINER_NAME/CONTAINER_VGPU_MOUNT/
+#      CUDA_DEVICE_MEMORY_SHARED_CACHE and an /etc/ld.so.preload referencing
+#      libvgpu.so into a gpu-fraction pod
 #   c  the preloaded pod runs as uid 1000, actually loads libvgpu.so and can
-#      create its own cache directory {CONTAINER_VGPU_MOUNT}/containers/
-#      {POD_UID}_{CONTAINER_NAME} (libvgpu falls back to /tmp/cudevshr.cache and
-#      logs errno=13 when this fails)
+#      create its cache file, which lands in its own directory
+#      {containerVgpuMount}/containers/{POD_UID}_{CONTAINER_NAME} on the node
 #   d  pods without annotations and pods with kai-resource-isolator.io/inject
 #      "false" are left untouched
 #
@@ -276,7 +276,7 @@ for m in "kai-resource-isolator-vgpu=${VGPU_MOUNT}" \
 	fi
 done
 envs="$(jp frac '{.spec.containers[0].env[*].name}')"
-for e in POD_UID CONTAINER_NAME CONTAINER_VGPU_MOUNT; do
+for e in POD_UID CONTAINER_NAME CONTAINER_VGPU_MOUNT CUDA_DEVICE_MEMORY_SHARED_CACHE; do
 	if [[ " ${envs} " == *" ${e} "* ]]; then
 		record PASS "b3 injected env ${e}"
 	else
@@ -308,21 +308,22 @@ if kc -n "${TEST_NS}" wait --for=condition=Ready "pod/frac" --timeout "${TIMEOUT
 	fi
 	# shellcheck disable=SC2016 # single quotes: expanded by the shell inside the pod
 	if out="$(kc -n "${TEST_NS}" exec frac -- sh -c \
-		'mkdir -p "$CONTAINER_VGPU_MOUNT/containers/${POD_UID}_${CONTAINER_NAME}"' 2>&1)"; then
-		record PASS "c4 uid 1000 mkdir containers/\${POD_UID}_\${CONTAINER_NAME}"
+		'touch "$CUDA_DEVICE_MEMORY_SHARED_CACHE"' 2>&1)" &&
+		docker exec "${NODE}" test -f "${VGPU_MOUNT}/containers/$(jp frac '{.metadata.uid}')_$(jp frac '{.spec.containers[0].name}')/usage.cache"; then
+		record PASS "c4 uid 1000 creates containers/\${POD_UID}_\${CONTAINER_NAME}/usage.cache"
 	else
 		perms="$(docker exec "${NODE}" stat -c '%a %U:%G' "${VGPU_MOUNT}/containers" 2>/dev/null || echo absent)"
 		detail="$(one_line "${out}"), host ${VGPU_MOUNT}/containers is ${perms}"
 		if [[ "${EXPECT_NONROOT_WRITE}" == "1" ]]; then
-			record FAIL "c4 uid 1000 mkdir containers/\${POD_UID}_\${CONTAINER_NAME}" "${detail}"
+			record FAIL "c4 uid 1000 creates containers/\${POD_UID}_\${CONTAINER_NAME}/usage.cache" "${detail}"
 		else
-			record XFAIL "c4 uid 1000 mkdir containers/\${POD_UID}_\${CONTAINER_NAME}" "${detail}"
+			record XFAIL "c4 uid 1000 creates containers/\${POD_UID}_\${CONTAINER_NAME}/usage.cache" "${detail}"
 		fi
 	fi
 else
 	record FAIL "c1 preloaded pod runs without a GPU" "pod/frac not Ready within ${TIMEOUT}"
 	kc -n "${TEST_NS}" describe pod frac 2>/dev/null | tail -n 20 || true
-	record FAIL "c4 uid 1000 mkdir containers/\${POD_UID}_\${CONTAINER_NAME}" "pod/frac not Ready"
+	record FAIL "c4 uid 1000 creates containers/\${POD_UID}_\${CONTAINER_NAME}/usage.cache" "pod/frac not Ready"
 fi
 
 # d: opt-out paths -----------------------------------------------------------

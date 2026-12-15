@@ -42,6 +42,9 @@ const (
 	envContainerVgpuMount       = "CONTAINER_VGPU_MOUNT"
 	envSharedCache              = "CUDA_DEVICE_MEMORY_SHARED_CACHE"
 	vgpuLockPath                = "/tmp/vgpulock"
+	usageCacheFileName          = "usage.cache"
+	// cacheDirExpr is the {podUID}_{containerName} directory the monitor reads.
+	cacheDirExpr = "$(" + envPodUID + ")_$(" + envContainerName + ")"
 	// maxBodyBytes matches the API server's 3 MiB request limit.
 	maxBodyBytes = 3 << 20
 )
@@ -230,7 +233,10 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	if metricsEnabled {
 		vols = append(vols, hostPathVolume(volumeNameContainers, containersMountPath), hostPathVolume(volumeNameVgpulock, vgpuLockPath))
 		mounts = append(mounts,
-			corev1.VolumeMount{Name: volumeNameContainers, MountPath: containersMountPath},
+			// Only the container's own directory: the limit is read from the
+			// cache file, so the whole host directory would let a workload
+			// change the limit of other pods.
+			corev1.VolumeMount{Name: volumeNameContainers, MountPath: containersMountPath, SubPathExpr: cacheDirExpr},
 			corev1.VolumeMount{Name: volumeNameVgpulock, MountPath: vgpuLockPath},
 		)
 	}
@@ -378,26 +384,22 @@ func isReservedName(name string) bool {
 	return name == volumeName || name == volumeNameContainers || name == volumeNameVgpulock
 }
 
-// appendMetricsEnv sets the variables libvgpu builds its shared-region path
-// from. The webhook owns them on the fraction container: a value set by the
-// workload could point libvgpu at another pod's region, so other copies are
-// removed and CUDA_DEVICE_MEMORY_SHARED_CACHE, which overrides the path, is
-// dropped.
+// appendMetricsEnv sets the variables the cache directory mount is named from
+// and the path of the cache file in it. The webhook owns them on the fraction
+// container: other copies are removed, and setting them in env also overrides
+// values the workload brings through envFrom.
 func appendMetricsEnv(ops []map[string]interface{}, containerField string, index int, c *corev1.Container, containerName, containerMount string) []map[string]interface{} {
 	basePath := fmt.Sprintf("/spec/%s/%d/env", containerField, index)
 	want := []corev1.EnvVar{
 		{Name: envPodUID, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "metadata.uid"}}},
 		{Name: envContainerName, Value: containerName},
 		{Name: envContainerVgpuMount, Value: containerMount},
+		{Name: envSharedCache, Value: path.Join(containerMount, "containers", usageCacheFileName)},
 	}
 
 	kept := make(map[string]bool, len(want))
 	var remove []int
 	for j, e := range c.Env {
-		if e.Name == envSharedCache {
-			remove = append(remove, j)
-			continue
-		}
 		for _, w := range want {
 			if e.Name != w.Name {
 				continue
