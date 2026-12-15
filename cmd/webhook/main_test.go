@@ -695,6 +695,9 @@ func TestHandleMutate_RejectsOversizedBody(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d for a normal review, want 200", rec.Code)
 	}
+	if body := rec.Body.String(); strings.Contains(body, `"request"`) || !strings.Contains(body, `"uid":"u"`) {
+		t.Errorf("response must carry the uid and not the request: %s", body)
+	}
 }
 
 func TestHandleMutate_EphemeralContainers(t *testing.T) {

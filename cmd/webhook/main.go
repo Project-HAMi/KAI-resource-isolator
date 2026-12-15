@@ -133,12 +133,16 @@ type certReloader struct {
 }
 
 func (r *certReloader) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	st, err := os.Stat(r.certFile)
-	if err != nil {
-		return nil, err
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	st, err := os.Stat(r.certFile)
+	if err != nil {
+		if r.cert != nil {
+			log.Printf("stat tls cert failed, keeping the old one: %v", err)
+			return r.cert, nil
+		}
+		return nil, err
+	}
 	if r.cert != nil && st.ModTime().Equal(r.modTime) {
 		return r.cert, nil
 	}
@@ -246,16 +250,17 @@ func handleMutate(w http.ResponseWriter, r *http.Request, containerMount string)
 }
 
 func writeAdmission(w http.ResponseWriter, review *admissionv1.AdmissionReview, resp admissionv1.AdmissionResponse) {
-	review.Response = &resp
-	if review.APIVersion == "" {
-		review.APIVersion = admissionv1.SchemeGroupVersion.String()
+	// Without the request: it carries the whole pod, which the API server has.
+	out := admissionv1.AdmissionReview{TypeMeta: review.TypeMeta, Response: &resp}
+	if out.APIVersion == "" {
+		out.APIVersion = admissionv1.SchemeGroupVersion.String()
 	}
-	if review.Kind == "" {
-		review.Kind = "AdmissionReview"
+	if out.Kind == "" {
+		out.Kind = "AdmissionReview"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(w)
-	if err := enc.Encode(review); err != nil {
+	if err := enc.Encode(out); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

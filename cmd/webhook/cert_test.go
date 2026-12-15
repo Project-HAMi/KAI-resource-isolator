@@ -80,4 +80,10 @@ func TestCertReloaderPicksUpRenewedCert(t *testing.T) {
 	if got := servedCN(t, r); got != "new" {
 		t.Fatalf("served %q after a broken reload, want new", got)
 	}
+	if err := os.Remove(r.certFile); err != nil {
+		t.Fatal(err)
+	}
+	if got := servedCN(t, r); got != "new" {
+		t.Fatalf("served %q without a cert file, want new", got)
+	}
 }
