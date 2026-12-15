@@ -168,6 +168,36 @@ func TestLoadCacheDirUsageCache(t *testing.T) {
 	}
 }
 
+// TestLoadCacheDirReadOnly: the cache dir is writable by every workload, so
+// the monitor maps caches read-only and refuses a symlinked usage.cache.
+func TestLoadCacheDirReadOnly(t *testing.T) {
+	root := t.TempDir()
+	dir := writeV1UsageCache(t, root, "uid-1_trainer", true)
+	if err := os.Chmod(filepath.Join(dir, usageCacheFileName), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 {
+		usage, err := loadCacheDir(dir)
+		if err != nil || usage == nil {
+			t.Fatalf("loadCacheDir() on a read-only cache = %v, %v", usage, err)
+		}
+		unmap(t, usage)
+	}
+
+	target := writeV1UsageCache(t, root, "uid-2_other", true)
+	link := filepath.Join(root, "uid-3_trainer")
+	if err := os.MkdirAll(link, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(target, usageCacheFileName), filepath.Join(link, usageCacheFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if usage, err := loadCacheDir(link); err == nil {
+		unmap(t, usage)
+		t.Fatal("loadCacheDir() followed a symlinked usage.cache")
+	}
+}
+
 func TestLoadCacheDirNotReady(t *testing.T) {
 	root := t.TempDir()
 

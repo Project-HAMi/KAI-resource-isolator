@@ -663,42 +663,6 @@ func Test_DeviceSmUtil(t *testing.T) {
 	}
 }
 
-func Test_SetDeviceSmLimit(t *testing.T) {
-	tests := []struct {
-		name string
-		args struct {
-			l    uint64
-			spec *Spec
-		}
-		want [16]uint64
-	}{
-		{
-			name: "set device sm limit to 300",
-			args: struct {
-				l    uint64
-				spec *Spec
-			}{
-				l: uint64(300),
-				spec: &Spec{
-					sr: &sharedRegionT{
-						num:     2,
-						smLimit: [16]uint64{},
-					},
-				},
-			},
-			want: [16]uint64{300, 300},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			s := test.args.spec
-			s.SetDeviceSmLimit(test.args.l)
-			result := test.args.spec.sr.smLimit
-			assert.DeepEqual(t, result, test.want)
-		})
-	}
-}
-
 func Test_IsValidUUID(t *testing.T) {
 	tests := []struct {
 		name string
@@ -879,56 +843,6 @@ func Test_DeviceMemoryLimit(t *testing.T) {
 	}
 }
 
-func Test_SetDeviceMemoryLimit(t *testing.T) {
-	tests := []struct {
-		name string
-		args struct {
-			l    uint64
-			spec *Spec
-		}
-		want [16]uint64
-	}{
-		{
-			name: "set device memory limit to 1024",
-			args: struct {
-				l    uint64
-				spec *Spec
-			}{
-				l: uint64(1024),
-				spec: &Spec{
-					sr: &sharedRegionT{
-						num: 1,
-					},
-				},
-			},
-			want: [16]uint64{1024},
-		},
-		{
-			name: "set device memory limit to 2048",
-			args: struct {
-				l    uint64
-				spec *Spec
-			}{
-				l: uint64(2048),
-				spec: &Spec{
-					sr: &sharedRegionT{
-						num: 2,
-					},
-				},
-			},
-			want: [16]uint64{2048, 2048},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			s := test.args.spec
-			s.SetDeviceMemoryLimit(test.args.l)
-			result := test.args.spec.sr.limit
-			assert.DeepEqual(t, result, test.want)
-		})
-	}
-}
-
 func Test_LastKernelTime(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1004,39 +918,6 @@ func Test_GetRecentKernel(t *testing.T) {
 	}
 }
 
-func Test_SetRecentKernel(t *testing.T) {
-	tests := []struct {
-		name string
-		args struct {
-			v    int32
-			spec Spec
-		}
-		want int32
-	}{
-		{
-			name: "get recent kernel",
-			args: struct {
-				v    int32
-				spec Spec
-			}{
-				v: int32(1111),
-				spec: Spec{
-					sr: &sharedRegionT{},
-				},
-			},
-			want: int32(1111),
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			s := test.args.spec
-			s.SetRecentKernel(test.args.v)
-			result := test.args.spec.sr.recentKernel
-			assert.Equal(t, result, test.want)
-		})
-	}
-}
-
 func Test_GetUtilizationSwitch(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1056,38 +937,6 @@ func Test_GetUtilizationSwitch(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			result := test.args.GetUtilizationSwitch()
-			assert.Equal(t, result, test.want)
-		})
-	}
-}
-
-func Test_SetUtilizationSwitch(t *testing.T) {
-	tests := []struct {
-		name string
-		args struct {
-			v    int32
-			spec Spec
-		}
-		want int32
-	}{
-		{
-			name: "set utilization switch",
-			args: struct {
-				v    int32
-				spec Spec
-			}{
-				v: int32(3333),
-				spec: Spec{
-					sr: &sharedRegionT{},
-				},
-			},
-			want: int32(3333),
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			test.args.spec.SetUtilizationSwitch(test.args.v)
-			result := test.args.spec.sr.utilizationSwitch
 			assert.Equal(t, result, test.want)
 		})
 	}
