@@ -344,6 +344,43 @@ func TestLoadCacheDirRejectsFIFO(t *testing.T) {
 	}
 }
 
+// An entry whose directory disappears, or whose usage.cache is replaced while
+// the pod lives, must not keep serving the old mapping.
+func TestUpdateDropsStaleEntries(t *testing.T) {
+	root := t.TempDir()
+	writeV1UsageCache(t, root, "uid-1_gone", true)
+	writeV1UsageCache(t, root, "uid-1_replaced", true)
+	lister := newTestLister(t, root, podWithUID("uid-1"))
+	if err := lister.Update(); err != nil {
+		t.Fatal(err)
+	}
+	old := lister.containers["uid-1_replaced"]
+	if old == nil || lister.containers["uid-1_gone"] == nil {
+		t.Fatal("expected both caches to be mapped")
+	}
+
+	if err := os.RemoveAll(filepath.Join(root, "uid-1_gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "uid-1_replaced", usageCacheFileName)); err != nil {
+		t.Fatal(err)
+	}
+	writeV1UsageCache(t, root, "uid-1_replaced", true)
+	if err := lister.Update(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok := lister.containers["uid-1_gone"]; ok {
+		t.Error("entry of a removed directory is still served")
+	}
+	if c := lister.containers["uid-1_replaced"]; c == nil || c == old {
+		t.Error("replaced usage.cache was not reloaded")
+	}
+	for name := range lister.containers {
+		lister.dropContainer(name)
+	}
+}
+
 func TestUpdateDiscoversUsageCacheDirs(t *testing.T) {
 	root := t.TempDir()
 	writeV1UsageCache(t, root, "uid-1_trainer", true)
