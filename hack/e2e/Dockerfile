@@ -22,7 +22,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /webhook ./cmd/webhook
 # go-nvml requires CGO for generated bindings; libnvidia-ml is dlopened at runtime.
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /monitor ./cmd/monitor
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 RUN groupadd --system nonroot && useradd --system --gid nonroot --uid 65532 --no-create-home nonroot
 COPY --from=libvgpu /artifacts/libvgpu.so /artifacts/libvgpu.so
 COPY --from=go-builder /webhook /webhook
