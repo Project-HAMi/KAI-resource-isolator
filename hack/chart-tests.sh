@@ -15,8 +15,7 @@
 # because both accept an empty availability field, which is why this render
 # level test is needed.
 #
-# These cases are expected to FAIL until the fix for the null and out of range
-# podDisruptionBudget values lands. Run them against a fixed chart with
+# Run them against another chart with
 # CHART_DIR=/path/to/chart/kai-resource-isolator hack/chart-tests.sh.
 
 set -eu

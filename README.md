@@ -10,7 +10,7 @@ Two components collaborate to make GPU sharing safe:
 
 | Component | Role |
 | --- | --- |
-| **DaemonSet** (`libsync`) | Copies `libvgpu.so` (HAMi-core) to `/usr/local/vgpu` on every GPU node |
+| **DaemonSet** (`libsync`) | Copies `libvgpu.so` (HAMi-core) to `/usr/local/vgpu` on every node, or on the nodes `librarySync.nodeSelector` selects |
 | **Mutating webhook** | Injects the `/usr/local/vgpu` hostPath volume and patches `/etc/ld.so.preload` into Pods that request GPU-sharing resources |
 
 When a GPU-sharing Pod is submitted, the runtime flow is:
@@ -80,6 +80,8 @@ helm install kai-resource-isolator oci://docker.io/projecthami/kai-resource-isol
 ```
 
 The default `monitor.nodeSelector` is `nvidia.com/gpu.present: "true"` (NVIDIA GPU feature discovery). Set `monitor.runtimeClassName=nvidia` if NVML is only reachable through the NVIDIA runtime handler in your cluster.
+
+The webhook adds hostPath volumes to GPU-sharing Pods, so their namespace must allow hostPath: Pod Security Admission at the `baseline` or `restricted` level rejects these Pods.
 
 > Chart versions carry a `-chart` suffix (e.g. `1.1.0-chart`). See all available versions at [projecthami/kai-resource-isolator](https://hub.docker.com/r/projecthami/kai-resource-isolator/tags) on Docker Hub.
 
