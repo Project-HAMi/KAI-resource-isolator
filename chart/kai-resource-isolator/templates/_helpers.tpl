@@ -62,6 +62,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s-webhook" (include "kai-resource-isolator.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end }}
 
+{{/*
+Name of the TLS hook resources, short enough for the Jobs to append "-create"
+within 63 characters. The Jobs must extend this name: Helm runs hooks of equal
+weight in name order, and the ServiceAccount and roles have to come first.
+*/}}
+{{- define "kai-resource-isolator.admission.fullname" -}}
+{{- printf "%s-admission" (include "kai-resource-isolator.fullname" . | trunc 46 | trimSuffix "-") -}}
+{{- end }}
+
 {{- define "kai-resource-isolator.webhook.tlsSecret" -}}
 {{- printf "%s-webhook-tls" (include "kai-resource-isolator.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end }}

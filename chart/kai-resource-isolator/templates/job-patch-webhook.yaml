@@ -2,7 +2,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "kai-resource-isolator.fullname" . }}-admission-patch
+  name: {{ include "kai-resource-isolator.admission.fullname" . }}-patch
   namespace: {{ include "kai-resource-isolator.namespace" . }}
   annotations:
     "helm.sh/hook": post-install,post-upgrade
@@ -21,7 +21,7 @@ spec:
     spec:
       {{- include "kai-resource-isolator.pullSecrets" . | nindent 6 }}
       restartPolicy: OnFailure
-      serviceAccountName: {{ include "kai-resource-isolator.fullname" . }}-admission
+      serviceAccountName: {{ include "kai-resource-isolator.admission.fullname" . }}
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ .Values.tls.patch.runAsUser }}
