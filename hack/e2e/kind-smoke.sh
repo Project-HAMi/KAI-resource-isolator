@@ -186,6 +186,7 @@ log "helm install ${CHART_DIR} release=${RELEASE} ns=${NAMESPACE} image=${IMAGE}
 # shellcheck disable=SC2086 # HELM_EXTRA_ARGS is intentionally word-split
 helm --kube-context "${CTX}" upgrade --install "${RELEASE}" "${CHART_DIR}" \
 	--namespace "${NAMESPACE}" --create-namespace \
+	--set-string "fullnameOverride=${RELEASE}" \
 	--set-string "image.registry=${img_registry}" \
 	--set-string "image.repository=${img_repo}" \
 	--set-string "image.tag=${img_tag}" \
