@@ -87,6 +87,8 @@ type ContainerUsage struct {
 	ContainerName string
 	data          []byte
 	Info          UsageInfo
+	// file identifies the mapped usage.cache, to notice when it is replaced.
+	file os.FileInfo
 	// faulted marks a mapping that faulted on read; Update reloads it.
 	faulted bool
 }
@@ -261,7 +263,9 @@ func (l *ContainerLister) Stop() {
 //     Bare files at that path are skipped.
 //   - The shared region is read from {dir}/usage.cache.
 //   - Orphan dirs (pod UID gone) are removed after resyncInterval grace.
-//   - Existing map entries are not reloaded; values update via shared mmap.
+//   - Existing map entries are kept while their usage.cache is the file that
+//     was mapped; values update via shared mmap. An entry whose directory is
+//     gone is dropped, and one whose file was replaced is reloaded.
 //   - Safe to call from the ticker and from Collect concurrently (mutex).
 func (l *ContainerLister) Update() error {
 	l.mutex.Lock()
@@ -289,6 +293,7 @@ func (l *ContainerLister) Update() error {
 		podUIDs[string(pod.UID)] = true
 	}
 
+	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			klog.V(4).Infof("Skipping non-directory %q; KAI expects containers/{uid}_{name}/usage.cache (HAMi-core #219)", entry.Name())
@@ -310,8 +315,14 @@ func (l *ContainerLister) Update() error {
 			_ = os.RemoveAll(dirPath)
 			continue
 		}
-		if _, ok := l.containers[entry.Name()]; ok {
-			continue
+		seen[entry.Name()] = true
+		if c, ok := l.containers[entry.Name()]; ok {
+			info, err := os.Lstat(filepath.Join(dirPath, usageCacheFileName))
+			if err == nil && os.SameFile(c.file, info) {
+				continue
+			}
+			klog.Infof("Reloading cache %s, usage.cache was replaced", dirPath)
+			l.dropContainer(entry.Name())
 		}
 		usage, err := loadCacheDir(dirPath)
 		if err != nil {
@@ -326,6 +337,12 @@ func (l *ContainerLister) Update() error {
 		usage.ContainerName = containerName
 		l.containers[entry.Name()] = usage
 		klog.Infof("Adding ctr cache %s in monitorpath", dirPath)
+	}
+	for name := range l.containers {
+		if !seen[name] {
+			klog.Infof("Dropping cache %s, its directory is gone", name)
+			l.dropContainer(name)
+		}
 	}
 	return nil
 }
@@ -413,7 +430,7 @@ func loadCacheFile(cacheFile string) (*ContainerUsage, error) {
 		return nil, nil
 	}
 
-	usage := &ContainerUsage{data: data}
+	usage := &ContainerUsage{data: data, file: info}
 	switch {
 	case info.Size() == legacyV0CacheSize:
 		if info.Size() < int64(v0.SpecSize()) {
