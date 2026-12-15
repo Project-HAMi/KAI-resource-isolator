@@ -263,6 +263,26 @@ func TestLoadCacheDirTruncated(t *testing.T) {
 	}
 }
 
+// An unknown major version must be reported without touching the header after
+// the mapping is gone: a workload controls this file.
+func TestLoadCacheFileUnknownVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), usageCacheFileName)
+	buf := make([]byte, 12)
+	binary.LittleEndian.PutUint32(buf[0:], uint32(SharedRegionMagicFlag))
+	binary.LittleEndian.PutUint32(buf[4:], 2)
+	if err := os.WriteFile(path, buf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage, err := loadCacheFile(path, info)
+	if usage != nil || err == nil || !strings.Contains(err.Error(), "version 2.0") {
+		t.Fatalf("loadCacheFile() = %v, %v; want unknown version 2.0 error", usage, err)
+	}
+}
+
 func TestUpdateDiscoversUsageCacheDirs(t *testing.T) {
 	root := t.TempDir()
 	writeV1UsageCache(t, root, "uid-1_trainer", true)

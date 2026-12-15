@@ -380,8 +380,9 @@ func loadCacheFile(cacheFile string, info os.FileInfo) (*ContainerUsage, error) 
 		klog.V(3).Infof("Casting cache file %s as v1", cacheFile)
 		usage.Info = v1.CastSpec(data)
 	default:
+		err := fmt.Errorf("unknown cache file size %d version %d.%d", info.Size(), head.majorVersion, head.minorVersion)
 		_ = syscall.Munmap(data)
-		return nil, fmt.Errorf("unknown cache file size %d version %d.%d", info.Size(), head.majorVersion, head.minorVersion)
+		return nil, err
 	}
 	return usage, nil
 }
