@@ -49,6 +49,11 @@ func TestLayoutMatchesHeader(t *testing.T) {
 #define P(n, v) printf("%s %zu\n", n, (size_t)(v))
 int main(void) {
 	P("region", sizeof(shared_region_t));
+	P("region.initializedFlag", offsetof(shared_region_t, initialized_flag));
+	P("region.majorVersion", offsetof(shared_region_t, major_version));
+	P("region.minorVersion", offsetof(shared_region_t, minor_version));
+	P("region.ownerPid", offsetof(shared_region_t, owner_pid));
+	P("region.sem", offsetof(shared_region_t, sem));
 	P("region.num", offsetof(shared_region_t, device_num));
 	P("region.uuids", offsetof(shared_region_t, uuids));
 	P("region.limit", offsetof(shared_region_t, limit));
@@ -91,27 +96,32 @@ int main(void) {
 	var m deviceMemory
 	var u deviceUtilization
 	want := map[string]uintptr{
-		"region":                unsafe.Sizeof(r),
-		"region.num":            unsafe.Offsetof(r.num),
-		"region.uuids":          unsafe.Offsetof(r.uuids),
-		"region.limit":          unsafe.Offsetof(r.limit),
-		"region.smLimit":        unsafe.Offsetof(r.smLimit),
-		"region.procs":          unsafe.Offsetof(r.procs),
-		"region.procnum":        unsafe.Offsetof(r.procnum),
-		"region.lastKernelTime": unsafe.Offsetof(r.lastKernelTime),
-		"slot":                  unsafe.Sizeof(s),
-		"slot.pid":              unsafe.Offsetof(s.pid),
-		"slot.used":             unsafe.Offsetof(s.used),
-		"slot.monitorused":      unsafe.Offsetof(s.monitorused),
-		"slot.deviceUtil":       unsafe.Offsetof(s.deviceUtil),
-		"slot.status":           unsafe.Offsetof(s.status),
-		"memory":                unsafe.Sizeof(m),
-		"memory.contextSize":    unsafe.Offsetof(m.contextSize),
-		"memory.moduleSize":     unsafe.Offsetof(m.moduleSize),
-		"memory.bufferSize":     unsafe.Offsetof(m.bufferSize),
-		"memory.total":          unsafe.Offsetof(m.total),
-		"util":                  unsafe.Sizeof(u),
-		"util.smUtil":           unsafe.Offsetof(u.smUtil),
+		"region":                 unsafe.Sizeof(r),
+		"region.initializedFlag": unsafe.Offsetof(r.initializedFlag),
+		"region.majorVersion":    unsafe.Offsetof(r.majorVersion),
+		"region.minorVersion":    unsafe.Offsetof(r.minorVersion),
+		"region.ownerPid":        unsafe.Offsetof(r.ownerPid),
+		"region.sem":             unsafe.Offsetof(r.sem),
+		"region.num":             unsafe.Offsetof(r.num),
+		"region.uuids":           unsafe.Offsetof(r.uuids),
+		"region.limit":           unsafe.Offsetof(r.limit),
+		"region.smLimit":         unsafe.Offsetof(r.smLimit),
+		"region.procs":           unsafe.Offsetof(r.procs),
+		"region.procnum":         unsafe.Offsetof(r.procnum),
+		"region.lastKernelTime":  unsafe.Offsetof(r.lastKernelTime),
+		"slot":                   unsafe.Sizeof(s),
+		"slot.pid":               unsafe.Offsetof(s.pid),
+		"slot.used":              unsafe.Offsetof(s.used),
+		"slot.monitorused":       unsafe.Offsetof(s.monitorused),
+		"slot.deviceUtil":        unsafe.Offsetof(s.deviceUtil),
+		"slot.status":            unsafe.Offsetof(s.status),
+		"memory":                 unsafe.Sizeof(m),
+		"memory.contextSize":     unsafe.Offsetof(m.contextSize),
+		"memory.moduleSize":      unsafe.Offsetof(m.moduleSize),
+		"memory.bufferSize":      unsafe.Offsetof(m.bufferSize),
+		"memory.total":           unsafe.Offsetof(m.total),
+		"util":                   unsafe.Sizeof(u),
+		"util.smUtil":            unsafe.Offsetof(u.smUtil),
 	}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
