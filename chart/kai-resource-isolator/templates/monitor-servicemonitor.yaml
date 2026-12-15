@@ -18,6 +18,9 @@ spec:
   endpoints:
     - port: metrics
       path: /metrics
+      # namespace, pod and container name the GPU workload. Without this they
+      # become exported_* and the monitor's own pod takes their place.
+      honorLabels: true
       interval: {{ .Values.monitor.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.monitor.serviceMonitor.scrapeTimeout }}
 {{- end }}

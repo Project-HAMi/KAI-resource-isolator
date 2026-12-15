@@ -293,6 +293,19 @@ check_monitor_unprivileged() {
 	fi
 }
 
+# check_servicemonitor: the ServiceMonitor only renders when the cluster has the
+# CRD, and it must keep the workload labels the monitor sets.
+check_servicemonitor() {
+	name='ServiceMonitor keeps the workload labels'
+	render --show-only templates/monitor-servicemonitor.yaml --api-versions monitoring.coreos.com/v1 \
+		--set monitor.enabled=true,monitor.serviceMonitor.enabled=true
+	if [ "$render_status" -eq 0 ] && grep -q '^      honorLabels: true$' "$rendered"; then
+		pass "$name"
+	else
+		fail "$name" "$(cat "$workdir/stderr" "$rendered")"
+	fi
+}
+
 # check_libsync_install runs the rendered libsync script against a scratch
 # tree: libvgpu.so must be replaced by rename (workloads keep the old inode
 # mapped), an empty ld.so.preload directory left by a pod that started before
@@ -334,6 +347,7 @@ check_single_pdb_default
 check_libsync_scope
 check_libsync_install
 check_certgen_image
+check_servicemonitor
 check_webhook_restricted
 check_monitor_unprivileged
 
