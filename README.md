@@ -2,7 +2,7 @@
 
 > GPU memory isolation for [KAI-Scheduler](https://github.com/NVIDIA/KAI-Scheduler) GPU-sharing workloads, powered by [HAMi-core](https://github.com/Project-HAMi/HAMi-core).
 
-`kai-resource-isolator` enforces a **GPU memory limit per container**. KAI-Scheduler lets a Pod request a share of a GPU through `gpu-fraction` or `gpu-memory` annotations (e.g. `gpu-memory: "4096"` for 4096 MiB), but without memory isolation a container can still allocate the full GPU memory at the CUDA level. This project closes that gap: it injects [HAMi-core](https://github.com/Project-HAMi/HAMi-core)'s `libvgpu.so` into GPU-sharing Pods so that CUDA memory allocation calls are intercepted and capped at the amount the Pod was allocated.
+`kai-resource-isolator` enforces a **GPU memory limit per container**. KAI-Scheduler lets a Pod request a share of a GPU through `gpu-fraction` or `gpu-memory` annotations (e.g. `gpu-memory: "4096"` for 4096 MiB), but without memory isolation a container can still allocate the full GPU memory at the CUDA level. This project closes that gap: it mounts [HAMi-core](https://github.com/Project-HAMi/HAMi-core)'s `libvgpu.so` into GPU-sharing Pods so that CUDA memory allocation calls are intercepted and capped at the amount the Pod was allocated.
 
 ## How it works
 
@@ -11,13 +11,15 @@ Two components collaborate to make GPU sharing safe:
 | Component | Role |
 | --- | --- |
 | **DaemonSet** (`libsync`) | Copies `libvgpu.so` (HAMi-core) to `/usr/local/vgpu` on every node, or on the nodes `librarySync.nodeSelector` selects |
-| **Mutating webhook** | Injects the `/usr/local/vgpu` hostPath volume and patches `/etc/ld.so.preload` into Pods that request GPU-sharing resources |
+| **Mutating webhook** | Injects the `/usr/local/vgpu` hostPath volume and a `libvgpu.so` file mount into Pods that request GPU-sharing resources |
 
 When a GPU-sharing Pod is submitted, the runtime flow is:
 
-1. **KAI-Scheduler** selects a node and injects the `CUDA_DEVICE_MEMORY_LIMIT` environment variable into the Pod, set to the allocated memory amount.
-2. **kai-resource-isolator webhook** injects the `hostPath` volume mount (`/usr/local/vgpu`) and patches `/etc/ld.so.preload` so `libvgpu.so` is loaded when the container starts.
-3. The container starts once `libsync` has installed the files on the node; until then the Pod stays in `ContainerCreating`. `libvgpu.so` intercepts CUDA memory allocation calls and enforces the limit set by `CUDA_DEVICE_MEMORY_LIMIT`.
+1. **KAI-Scheduler** selects a node and injects the memory-limit environment variables. On the HAMi-core fallback path that includes `CUDA_DEVICE_MEMORY_LIMIT` and `LD_PRELOAD=/usr/local/vgpu/libvgpu.so`.
+2. **kai-resource-isolator webhook** injects the `hostPath` volume mount (`/usr/local/vgpu`) so `libvgpu.so` is visible at the path `LD_PRELOAD` names.
+3. The container starts once `libsync` has installed `libvgpu.so` on the node; until then the Pod stays in `ContainerCreating`. `libvgpu.so` intercepts CUDA memory allocation calls and enforces the limit set by `CUDA_DEVICE_MEMORY_LIMIT`.
+
+KAI-Scheduler loads `libvgpu.so` with `LD_PRELOAD`. See [Compatibility](#compatibility).
 
 ```mermaid
 flowchart TD
@@ -30,13 +32,13 @@ flowchart TD
 
     subgraph iso["kai-resource-isolator"]
       DS["DaemonSet — libsync<br/>syncs libvgpu.so to GPU nodes"]
-      WH["Mutating webhook<br/>injects volume + ld.so.preload"]
+      WH["Mutating webhook<br/>injects /usr/local/vgpu"]
     end
 
     WORK --> SCHED
-    SCHED -->|"1. selects node,<br/>sets CUDA_DEVICE_MEMORY_LIMIT"| POD
+    SCHED -->|"1. selects node,<br/>sets limit env and LD_PRELOAD"| POD
     DS --> LIB
-    WH -->|"2. injects /usr/local/vgpu<br/>volume + patches ld.so.preload"| POD
+    WH -->|"2. injects /usr/local/vgpu<br/>and libvgpu.so"| POD
     POD -->|"3. container starts"| CNT
     LIB -. mounted into .-> CNT
     CNT -->|"4. intercepts CUDA alloc,<br/>enforces limit"| LIMIT
@@ -49,9 +51,32 @@ flowchart TD
     class LIMIT goal
 ```
 
+## Compatibility
+
+HAMi-core isolation needs both sides of this table. kai-resource-isolator 1.1.0 loads `libvgpu.so` by mounting `/etc/ld.so.preload`. This tree, and the next release after 1.1.0, only mount the library; KAI-Scheduler must set `LD_PRELOAD`.
+
+| kai-resource-isolator | KAI-Scheduler | HAMi-core `libvgpu.so` load | GPU memory isolation |
+| --- | --- | --- | --- |
+| 1.1.0 and earlier | ≥ 0.17.0, including v0.19.3 | webhook mounts `/etc/ld.so.preload` | works |
+| 1.1.0 and earlier | includes [PR #2923](https://github.com/kai-scheduler/KAI-Scheduler/pull/2923) | `/etc/ld.so.preload`, plus `LD_PRELOAD` on the fallback path | works |
+| after 1.1.0 (this change) | ≥ 0.17.0 without PR #2923, including released v0.19.3 | library is mounted, and KAI never sets `LD_PRELOAD` | HAMi-core path fails open |
+| after 1.1.0 (this change) | includes PR #2923 | KAI sets `LD_PRELOAD=/usr/local/vgpu/libvgpu.so` when the node driver is older than 615, or the driver label is missing | works on that fallback path |
+
+PR #2923 is on KAI-Scheduler `main`. It is **not** in the latest published KAI-Scheduler release, v0.19.3. Keep kai-resource-isolator 1.1.0 until a KAI-Scheduler release includes that PR.
+
+Driver path after PR #2923, with this isolator change:
+
+| Node driver label `nvidia.com/cuda.driver-version.full` | What KAI-Scheduler sets | What enforces the memory limit | `kai-vgpu-monitor` |
+| --- | --- | --- | --- |
+| missing, or major &lt; 615 | `CUDA_DEVICE_MEMORY_LIMIT` and `LD_PRELOAD` | HAMi-core | works, because `LD_PRELOAD` loads `libvgpu.so` |
+| major ≥ 615 | `NVIDIA_GPU_MEMORY_REQUEST` and `NVIDIA_GPU_MEMORY_LIMIT` | NVIDIA cgroup limit | KAI leaves `LD_PRELOAD` unset, so the shared-memory cache stays empty |
+
+On driver 615 and newer, memory isolation uses the NVIDIA cgroup limit. Per-container VRAM metrics still need HAMi-core loaded.
+
 ## Prerequisites
 
-- **KAI-Scheduler** ≥ `0.17.0`, deployed with GPU sharing enabled (see [Quick start](#quick-start)).
+- A **KAI-Scheduler** build that includes [PR #2923](https://github.com/kai-scheduler/KAI-Scheduler/pull/2923), deployed with GPU sharing enabled (see [Quick start](#quick-start) and [Compatibility](#compatibility)).
+- kai-resource-isolator 1.1.0 remains the release to use with KAI-Scheduler v0.19.3 and earlier.
 
 ## Quick start
 
@@ -64,12 +89,14 @@ helm install kai-scheduler oci://ghcr.io/kai-scheduler/kai-scheduler/kai-schedul
   --set global.gpuSharing=true \
   --set binder.plugins.hamicore.enabled=true \
   --namespace kai-scheduler --create-namespace \
-  --version v0.17.0
+  --version <kai-scheduler-version-with-pr-2923>
 ```
+
+Use a KAI-Scheduler release that includes PR #2923. Released v0.19.3 does not; pair that release with kai-resource-isolator 1.1.0.
 
 ### 2. Deploy kai-resource-isolator
 
-Install from the OCI registry:
+Install from the OCI registry. Published `1.1.0-chart` still mounts `/etc/ld.so.preload` and works with KAI-Scheduler v0.19.3. After this change is released, install that newer chart with a KAI-Scheduler build that includes PR #2923:
 
 ```bash
 helm install kai-resource-isolator oci://docker.io/projecthami/kai-resource-isolator \
@@ -114,7 +141,7 @@ Tune these Helm values for your environment:
 | Value | Default | Purpose |
 | --- | --- | --- |
 | `commonLabels` | `{}` | Labels added to every chart-managed resource and to pod templates (not selectors) |
-| `paths.containerVgpuMount` | `/usr/local/vgpu` | Mount path inside Pods; must match the DaemonSet install path and `ld.so.preload` |
+| `paths.containerVgpuMount` | `/usr/local/vgpu` | Mount path inside Pods; must match the DaemonSet install path and KAI-Scheduler `LD_PRELOAD` |
 | `webhook.failurePolicy` | `Ignore` | `Fail` rejects Pods while the webhook is unreachable, see [above](#what-the-limit-does-not-cover) |
 | `monitor.nodeSelector` | `nvidia.com/gpu.present: "true"` | Restricts the monitor DaemonSet to GPU nodes |
 | `monitor.runtimeClassName` | `""` | Set to `nvidia` if NVML needs the NVIDIA runtime handler |

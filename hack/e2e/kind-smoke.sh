@@ -19,13 +19,14 @@
 #   hack/e2e/kind-smoke.sh
 #
 # What each check proves:
-#   a  libsync copies a non-empty libvgpu.so and a matching ld.so.preload into
-#      {containerVgpuMount} on the node, and the DaemonSet is Ready
-#   b  the MutatingWebhookConfiguration named <release>-mutating injects the three
-#      volumes, their mounts, POD_UID/CONTAINER_NAME/CONTAINER_VGPU_MOUNT/
-#      CUDA_DEVICE_MEMORY_SHARED_CACHE and an /etc/ld.so.preload referencing
-#      libvgpu.so into a gpu-fraction pod
-#   c  the preloaded pod runs as uid 1000, actually loads libvgpu.so and can
+#   a  libsync copies a non-empty libvgpu.so into {containerVgpuMount} on the
+#      node, and the DaemonSet is Ready
+#   b  the MutatingWebhookConfiguration named <release>-mutating injects the
+#      vgpu, libvgpu.so and containers volumes, their mounts, and
+#      POD_UID/CONTAINER_NAME/CONTAINER_VGPU_MOUNT/CUDA_DEVICE_MEMORY_SHARED_CACHE
+#      into a gpu-fraction pod, and does not mount /etc/ld.so.preload
+#   c  the fraction pod runs as uid 1000 with LD_PRELOAD set the way
+#      KAI-Scheduler does after PR #2923, actually loads libvgpu.so and can
 #      create its cache file, which lands in its own directory
 #      {containerVgpuMount}/containers/{POD_UID}_{CONTAINER_NAME} on the node
 #   d  pods without annotations and pods with kai-resource-isolator.io/inject
@@ -200,7 +201,7 @@ kc create namespace "${TEST_NS}" >/dev/null
 TEST_NS_CREATED=1
 
 pod_manifest() {
-	# pod_manifest <name> <annotations block, already indented>
+	# pod_manifest <name> <annotations block, already indented> [container env yaml]
 	cat <<EOF
 apiVersion: v1
 kind: Pod
@@ -218,6 +219,7 @@ spec:
     - name: main
       image: ${TEST_POD_IMAGE}
       command: ["sleep", "infinity"]
+${3:-}
 EOF
 }
 
@@ -251,23 +253,35 @@ else
 	record FAIL "a1 libsync DaemonSet Ready" "${number_ready:-0}/${desired:-0}"
 fi
 check "a2 ${NODE}:${VGPU_MOUNT}/libvgpu.so is non-empty" docker exec "${NODE}" test -s "${VGPU_MOUNT}/libvgpu.so"
-check "a3 ${NODE}:${VGPU_MOUNT}/ld.so.preload references libvgpu.so" docker exec "${NODE}" grep -q libvgpu.so "${VGPU_MOUNT}/ld.so.preload"
+if docker exec "${NODE}" test -e "${VGPU_MOUNT}/ld.so.preload"; then
+	record FAIL "a3 ${NODE}:${VGPU_MOUNT}/ld.so.preload is not installed" "$(docker exec "${NODE}" ls -ld "${VGPU_MOUNT}/ld.so.preload" || true)"
+else
+	record PASS "a3 ${NODE}:${VGPU_MOUNT}/ld.so.preload is not installed"
+fi
 
 # b: webhook injection -------------------------------------------------------
 echo "[b] gpu-fraction pod is mutated"
-pod_manifest frac '    gpu-fraction: "0.5"' | kc apply -f - >/dev/null
+# LD_PRELOAD matches KAI-Scheduler after PR #2923; this smoke cluster has no KAI.
+pod_manifest frac '    gpu-fraction: "0.5"' '      env:
+        - name: LD_PRELOAD
+          value: /usr/local/vgpu/libvgpu.so' | kc apply -f - >/dev/null
 vols="$(jp frac '{.spec.volumes[*].name}')"
-for v in kai-resource-isolator-vgpu kai-resource-isolator-preload kai-resource-isolator-containers; do
+for v in kai-resource-isolator-vgpu kai-resource-isolator-lib kai-resource-isolator-containers; do
 	if [[ " ${vols} " == *" ${v} "* ]]; then
 		record PASS "b1 injected volume ${v}"
 	else
 		record FAIL "b1 injected volume ${v}" "volumes: ${vols}"
 	fi
 done
+if [[ " ${vols} " == *" kai-resource-isolator-preload "* ]]; then
+	record FAIL "b1 did not inject kai-resource-isolator-preload" "volumes: ${vols}"
+else
+	record PASS "b1 did not inject kai-resource-isolator-preload"
+fi
 mounts="$(jp frac '{range .spec.containers[0].volumeMounts[*]}{.name}={.mountPath}{"\n"}{end}')"
 mounts_line="$(one_line "${mounts}")"
 for m in "kai-resource-isolator-vgpu=${VGPU_MOUNT}" \
-	"kai-resource-isolator-preload=/etc/ld.so.preload" \
+	"kai-resource-isolator-lib=${VGPU_MOUNT}/libvgpu.so" \
 	"kai-resource-isolator-containers=${VGPU_MOUNT}/containers"; do
 	if grep -qx "${m}" <<<"${mounts}"; then
 		record PASS "b2 injected mount ${m}"
@@ -275,6 +289,11 @@ for m in "kai-resource-isolator-vgpu=${VGPU_MOUNT}" \
 		record FAIL "b2 injected mount ${m}" "mounts: ${mounts_line}"
 	fi
 done
+if grep -q '/etc/ld.so.preload' <<<"${mounts}"; then
+	record FAIL "b2 did not mount /etc/ld.so.preload" "mounts: ${mounts_line}"
+else
+	record PASS "b2 did not mount /etc/ld.so.preload"
+fi
 envs="$(jp frac '{.spec.containers[0].env[*].name}')"
 for e in POD_UID CONTAINER_NAME CONTAINER_VGPU_MOUNT CUDA_DEVICE_MEMORY_SHARED_CACHE; do
 	if [[ " ${envs} " == *" ${e} "* ]]; then
@@ -285,26 +304,26 @@ for e in POD_UID CONTAINER_NAME CONTAINER_VGPU_MOUNT CUDA_DEVICE_MEMORY_SHARED_C
 done
 
 # c: non-root cache dir ------------------------------------------------------
-echo "[c] uid 1000 inside the preloaded pod"
+echo "[c] uid 1000 inside the LD_PRELOAD pod"
 if kc -n "${TEST_NS}" wait --for=condition=Ready "pod/frac" --timeout "${TIMEOUT}" >/dev/null 2>&1; then
 	restarts="$(jp frac '{.status.containerStatuses[0].restartCount}')"
 	if [[ "${restarts}" == "0" ]]; then
-		record PASS "c1 preloaded pod runs without a GPU" "restarts=0"
+		record PASS "c1 LD_PRELOAD pod runs without a GPU" "restarts=0"
 	else
-		record FAIL "c1 preloaded pod runs without a GPU" "restarts=${restarts}"
+		record FAIL "c1 LD_PRELOAD pod runs without a GPU" "restarts=${restarts}"
 	fi
 	preload="$(kc -n "${TEST_NS}" exec frac -- cat /etc/ld.so.preload 2>&1 || true)"
 	preload_line="$(one_line "${preload}")"
 	if grep -q libvgpu.so <<<"${preload}"; then
-		record PASS "c2 pod /etc/ld.so.preload references libvgpu.so"
+		record FAIL "c2 pod /etc/ld.so.preload does not load libvgpu.so" "${preload_line}"
 	else
-		record FAIL "c2 pod /etc/ld.so.preload references libvgpu.so" "${preload_line}"
+		record PASS "c2 pod /etc/ld.so.preload does not load libvgpu.so"
 	fi
 	maps="$(kc -n "${TEST_NS}" exec frac -- grep -c libvgpu.so /proc/1/maps 2>/dev/null || true)"
 	if [[ "${maps:-0}" -gt 0 ]]; then
-		record PASS "c3 libvgpu.so is mapped into the preloaded process"
+		record PASS "c3 libvgpu.so is mapped into the LD_PRELOAD process"
 	else
-		record FAIL "c3 libvgpu.so is mapped into the preloaded process"
+		record FAIL "c3 libvgpu.so is mapped into the LD_PRELOAD process"
 	fi
 	# shellcheck disable=SC2016 # single quotes: expanded by the shell inside the pod
 	if out="$(kc -n "${TEST_NS}" exec frac -- sh -c \
@@ -321,7 +340,7 @@ if kc -n "${TEST_NS}" wait --for=condition=Ready "pod/frac" --timeout "${TIMEOUT
 		fi
 	fi
 else
-	record FAIL "c1 preloaded pod runs without a GPU" "pod/frac not Ready within ${TIMEOUT}"
+	record FAIL "c1 LD_PRELOAD pod runs without a GPU" "pod/frac not Ready within ${TIMEOUT}"
 	kc -n "${TEST_NS}" describe pod frac 2>/dev/null | tail -n 20 || true
 	record FAIL "c4 uid 1000 creates containers/\${POD_UID}_\${CONTAINER_NAME}/usage.cache" "pod/frac not Ready"
 fi

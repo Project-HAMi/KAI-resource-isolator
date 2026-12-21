@@ -353,24 +353,22 @@ check_hook_names() {
 
 # check_libsync_install runs the rendered libsync script against a scratch
 # tree: libvgpu.so must be replaced by rename (workloads keep the old inode
-# mapped), an empty ld.so.preload directory left by a pod that started before
-# libsync must become the file, and a cache directory kubelet created before
-# the containers dir was opened must become writable for non-root workloads.
+# mapped), and a cache directory kubelet created before the containers dir
+# was opened must become writable for non-root workloads.
 check_libsync_install() {
-	name='libsync installs by rename and repairs an ld.so.preload directory'
+	name='libsync installs libvgpu.so by rename and repairs cache dirs'
 	render --show-only templates/daemonset.yaml
 	t="$workdir/libsync"
-	mkdir -p "$t/art" "$t/cfg" "$t/host/ld.so.preload" "$t/host/containers/uid_main"
+	mkdir -p "$t/art" "$t/host/containers/uid_main"
 	chmod 0755 "$t/host/containers/uid_main"
 	printf new >"$t/art/libvgpu.so"
-	printf '/usr/local/vgpu/libvgpu.so\n' >"$t/cfg/ld.so.preload"
 	printf old >"$t/host/libvgpu.so"
 	old_inode="$(ls -i "$t/host/libvgpu.so" | awk '{print $1}')"
 	awk '
 		/^[[:space:]]*- \|[[:space:]]*$/ { match($0, /^[[:space:]]*/); ind = RLENGTH + 2; on = 1; next }
 		on { match($0, /^[[:space:]]*/); if ($0 != "" && RLENGTH < ind) exit; print substr($0, ind + 1) }
 	' "$rendered" | sed -e "s#/host-vgpu#$t/host#g" \
-		-e "s#/artifacts/#$t/art/#g" -e "s#/config/#$t/cfg/#g" -e '/exec sleep infinity/d' >"$t/run.sh"
+		-e "s#/artifacts/#$t/art/#g" -e '/exec sleep infinity/d' >"$t/run.sh"
 	out="$(sh "$t/run.sh" 2>&1)" || {
 		fail "$name" "script failed: $out"
 		return
@@ -378,10 +376,25 @@ check_libsync_install() {
 	new_inode="$(ls -i "$t/host/libvgpu.so" | awk '{print $1}')"
 	if [ "$(cat "$t/host/libvgpu.so")" != new ] || [ "$new_inode" = "$old_inode" ]; then
 		fail "$name" "libvgpu.so was rewritten in place (inode $old_inode -> $new_inode)"
-	elif [ ! -f "$t/host/ld.so.preload" ] || ! cmp -s "$t/cfg/ld.so.preload" "$t/host/ld.so.preload"; then
-		fail "$name" "ld.so.preload is not the installed file: $(ls -ld "$t/host/ld.so.preload")"
 	elif [ "$(ls -ld "$t/host/containers/uid_main" | cut -c1-10)" != drwxrwxrwx ]; then
 		fail "$name" "early cache dir is not writable: $(ls -ld "$t/host/containers/uid_main")"
+	else
+		pass "$name"
+	fi
+}
+
+# check_no_ld_so_preload asserts the chart no longer installs or mounts
+# ld.so.preload. KAI-Scheduler loads libvgpu.so with LD_PRELOAD instead.
+check_no_ld_so_preload() {
+	name='chart does not install or mount ld.so.preload'
+	render
+	if [ "$render_status" -ne 0 ]; then
+		fail "$name" "helm template exited $render_status"
+		render_error
+		return
+	fi
+	if grep -q 'ld.so.preload\|ldpreload' "$rendered"; then
+		fail "$name" "$(grep -n 'ld.so.preload\|ldpreload' "$rendered")"
 	else
 		pass "$name"
 	fi
@@ -391,6 +404,7 @@ check_no_pdb
 check_single_pdb_default
 check_libsync_scope
 check_libsync_install
+check_no_ld_so_preload
 check_certgen_image
 check_hook_names
 check_ephemeral_webhook

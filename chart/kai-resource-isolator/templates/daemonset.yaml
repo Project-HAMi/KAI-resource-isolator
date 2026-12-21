@@ -43,17 +43,14 @@ spec:
               # Workload containers are often non-root. kubelet creates
               # ${DST}/containers/${POD_UID}_${CONTAINER_NAME} for them with the
               # permission bits of the containers dir, and libvgpu exits when it
-              # cannot create usage.cache in it. So open the dir before the
-              # preload is installed, and repair the ones kubelet created
+              # cannot create usage.cache in it. So open the dir before
+              # libvgpu.so is installed, and repair the ones kubelet created
               # before that, e.g. on a node still set up by an older libsync.
               chmod 1777 "${DST}/containers"
               find "${DST}/containers" -mindepth 1 -maxdepth 1 -type d ! -perm -0777 -exec chmod 0777 {} +
               # Install by rename: running workloads have libvgpu.so mapped,
-              # and rewriting it in place can crash them. A pod injected by
-              # an older webhook that started before libsync leaves an empty
-              # ld.so.preload directory behind (kubelet creates a missing
-              # subPath source), so replace it. libvgpu.so goes first: pods
-              # start as soon as ld.so.preload is a file.
+              # and rewriting it in place can crash them. Pods start as soon
+              # as libvgpu.so is a file.
               install_file() {
                 if [ -d "${DST}/$2" ]; then rmdir "${DST}/$2"; fi
                 cp "$1" "${DST}/$2.tmp"
@@ -61,7 +58,6 @@ spec:
                 mv -f "${DST}/$2.tmp" "${DST}/$2"
               }
               install_file /artifacts/libvgpu.so libvgpu.so
-              install_file /config/ld.so.preload ld.so.preload
               echo "HAMi lib sync installed under ${DST}"
               exec sleep infinity
           # root, DAC_OVERRIDE and FOWNER only to repair the cache dirs, which
@@ -78,9 +74,6 @@ spec:
           volumeMounts:
             - name: host-vgpu
               mountPath: /host-vgpu
-            - name: ldpreload
-              mountPath: /config
-              readOnly: true
           {{- with .Values.librarySync.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
@@ -90,12 +83,6 @@ spec:
           hostPath:
             path: {{ .Values.paths.containerVgpuMount }}
             type: DirectoryOrCreate
-        - name: ldpreload
-          configMap:
-            name: {{ include "kai-resource-isolator.fullname" . }}-ldpreload
-            items:
-              - key: ld.so.preload
-                path: ld.so.preload
       {{- with .Values.librarySync.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

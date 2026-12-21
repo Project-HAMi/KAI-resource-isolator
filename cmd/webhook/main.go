@@ -35,7 +35,7 @@ import (
 const (
 	defaultListen               = ":8443"
 	volumeName                  = "kai-resource-isolator-vgpu"
-	volumeNamePreload           = "kai-resource-isolator-preload"
+	volumeNameLib               = "kai-resource-isolator-lib"
 	volumeNameContainers        = "kai-resource-isolator-containers"
 	injectAnnotationKey         = "kai-resource-isolator.io/inject"
 	gpuFractionKey              = "gpu-fraction"
@@ -45,7 +45,7 @@ const (
 	envContainerName            = "CONTAINER_NAME"
 	envContainerVgpuMount       = "CONTAINER_VGPU_MOUNT"
 	envSharedCache              = "CUDA_DEVICE_MEMORY_SHARED_CACHE"
-	preloadFileName             = "ld.so.preload"
+	libFileName                 = "libvgpu.so"
 	usageCacheFileName          = "usage.cache"
 	// cacheDirExpr is the {podUID}_{containerName} directory the monitor reads.
 	cacheDirExpr = "$(" + envPodUID + ")_$(" + envContainerName + ")"
@@ -61,7 +61,7 @@ func main() {
 	certFile := flag.String("tls-cert-file", "/etc/tls/tls.crt", "TLS certificate")
 	keyFile := flag.String("tls-private-key-file", "/etc/tls/tls.key", "TLS private key")
 	listen := flag.String("listen", defaultListen, "Listen address")
-	containerMount := flag.String("container-vgpu-mount", getenv("CONTAINER_VGPU_MOUNT", "/usr/local/vgpu"), "Mount path inside the pod for the node vgpu directory (must match DaemonSet install path and ld.so.preload)")
+	containerMount := flag.String("container-vgpu-mount", getenv("CONTAINER_VGPU_MOUNT", "/usr/local/vgpu"), "Mount path inside the pod for the node vgpu directory (must match the DaemonSet install path and KAI-Scheduler LD_PRELOAD)")
 	flag.Parse()
 
 	mux := http.NewServeMux()
@@ -278,16 +278,17 @@ func buildJSONPatch(pod *corev1.Pod, containerMount string) ([]byte, error) {
 	metricsEnabled := specField == "containers"
 	containersMountPath := path.Join(containerMount, "containers")
 
-	// The preload is a File volume, so kubelet holds the container back until
-	// libsync has installed it. A missing subPath source would be created as an
-	// empty directory instead, and the container would run without a limit.
+	// libvgpu.so is a File volume, so kubelet holds the container back until
+	// libsync has installed it. KAI-Scheduler loads the library with
+	// LD_PRELOAD=/usr/local/vgpu/libvgpu.so on the HAMi-core fallback path.
+	libPath := path.Join(containerMount, libFileName)
 	vols := []corev1.Volume{
 		hostPathVolume(volumeName, containerMount, corev1.HostPathDirectoryOrCreate),
-		hostPathVolume(volumeNamePreload, path.Join(containerMount, preloadFileName), corev1.HostPathFile),
+		hostPathVolume(volumeNameLib, libPath, corev1.HostPathFile),
 	}
 	mounts := []corev1.VolumeMount{
 		{Name: volumeName, MountPath: containerMount, ReadOnly: true},
-		{Name: volumeNamePreload, MountPath: "/etc/" + preloadFileName, ReadOnly: true},
+		{Name: volumeNameLib, MountPath: libPath, ReadOnly: true},
 	}
 	if metricsEnabled {
 		vols = append(vols, hostPathVolume(volumeNameContainers, containersMountPath, corev1.HostPathDirectoryOrCreate))
@@ -369,7 +370,7 @@ type containerRef struct {
 }
 
 // fractionContainer resolves the GPU fraction container — the only safe
-// preload target — mirroring KAI-scheduler's GetFractionContainerRef:
+// libvgpu target — mirroring KAI-scheduler's GetFractionContainerRef:
 // named by annotation (init containers first), defaulting to containers[0].
 func fractionContainer(pod *corev1.Pod) (ref containerRef, specField string, err error) {
 	name, found := "", false
@@ -404,7 +405,7 @@ func hostPathVolume(name, hostPath string, t corev1.HostPathType) corev1.Volume 
 // the webhook injects, unless it is exactly what the webhook would add. Mount
 // validation runs after mutation, so a container that mounts an injected
 // volume by name would otherwise get the host directory, writable, and a pod
-// volume of that name would replace the host directory for the preload.
+// volume of that name would replace the host library.
 func checkReservedNames(pod *corev1.Pod, target *corev1.Container, vols []corev1.Volume, mounts []corev1.VolumeMount) error {
 	for _, v := range pod.Spec.Volumes {
 		if isReservedName(v.Name) && !slices.ContainsFunc(vols, func(w corev1.Volume) bool { return reflect.DeepEqual(v, w) }) {
@@ -448,7 +449,7 @@ func checkEphemeralContainers(pod *corev1.Pod) error {
 }
 
 func isReservedName(name string) bool {
-	return name == volumeName || name == volumeNamePreload || name == volumeNameContainers
+	return name == volumeName || name == volumeNameLib || name == volumeNameContainers
 }
 
 // appendMetricsEnv sets the variables the cache directory mount is named from
