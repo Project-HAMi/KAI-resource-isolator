@@ -22,7 +22,7 @@ image:
   pullPolicy: IfNotPresent
 
 paths:
-  ## Path inside the container and on the host (same absolute path is required for ld.so.preload and device-plugin compatibility)
+  ## Path inside the container and on the host (same absolute path is required for LD_PRELOAD and device-plugin compatibility)
   containerVgpuMount: /usr/local/vgpu
 
 librarySync:

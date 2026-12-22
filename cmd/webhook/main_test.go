@@ -93,7 +93,7 @@ func TestHasMount(t *testing.T) {
 		Name: "main",
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: volumeName, MountPath: testMountPath, ReadOnly: true},
-			{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true},
+			{Name: volumeNameLib, MountPath: testMountPath + "/libvgpu.so", ReadOnly: true},
 			{Name: "other", MountPath: "/data"},
 		},
 	}
@@ -103,9 +103,9 @@ func TestHasMount(t *testing.T) {
 		want  bool
 	}{
 		{"dir mount present", corev1.VolumeMount{Name: volumeName, MountPath: testMountPath, ReadOnly: true}, true},
-		{"preload mount present", corev1.VolumeMount{Name: volumeName, MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true}, true},
+		{"lib mount present", corev1.VolumeMount{Name: volumeNameLib, MountPath: testMountPath + "/libvgpu.so", ReadOnly: true}, true},
 		{"writable instead of read-only", corev1.VolumeMount{Name: volumeName, MountPath: testMountPath}, false},
-		{"subPath mismatch", corev1.VolumeMount{Name: volumeName, MountPath: "/etc/ld.so.preload", ReadOnly: true}, false},
+		{"lib path mismatch", corev1.VolumeMount{Name: volumeNameLib, MountPath: testMountPath, ReadOnly: true}, false},
 		{"volume name mismatch", corev1.VolumeMount{Name: "other", MountPath: testMountPath, ReadOnly: true}, false},
 		{"path mismatch", corev1.VolumeMount{Name: volumeName, MountPath: "/somewhere/else", ReadOnly: true}, false},
 	}
@@ -150,7 +150,7 @@ func TestBuildJSONPatch_SingleContainer(t *testing.T) {
 		t.Fatalf("failed to decode volumes value: %v", err)
 	}
 	if len(vols) != 3 {
-		t.Errorf("expected 3 volumes (vgpu + preload + containers), got %d", len(vols))
+		t.Errorf("expected 3 volumes (vgpu + lib + containers), got %d", len(vols))
 	}
 
 	mountOps := opsForPath(ops, "/spec/containers/0/volumeMounts")
@@ -162,7 +162,7 @@ func TestBuildJSONPatch_SingleContainer(t *testing.T) {
 		t.Fatalf("failed to decode mounts value: %v", err)
 	}
 	if len(mounts) != 3 {
-		t.Errorf("expected 3 mounts (dir + preload + containers), got %d", len(mounts))
+		t.Errorf("expected 3 mounts (dir + lib + containers), got %d", len(mounts))
 	}
 
 	envOps := opsForPath(ops, "/spec/containers/0/env")
@@ -181,7 +181,7 @@ func TestBuildJSONPatch_SingleContainer(t *testing.T) {
 	}
 }
 
-// Preloading libvgpu.so is fatal in containers without GPU driver libraries,
+// Loading libvgpu.so is fatal in containers without GPU driver libraries,
 // so only the fraction container may receive the mounts.
 func TestBuildJSONPatch_MultiContainer_OnlyFractionContainer(t *testing.T) {
 	pod := makePod(
@@ -212,6 +212,9 @@ func TestBuildJSONPatch_MultiContainer_OnlyFractionContainer(t *testing.T) {
 	}
 	if len(mounts) != 3 {
 		t.Errorf("fraction container (index 1): expected 3 mounts, got %d", len(mounts))
+	}
+	if strings.Contains(string(patch), "ld.so.preload") {
+		t.Errorf("fraction container patch must not inject ld.so.preload: %s", patch)
 	}
 	envOps := opsForPath(ops, "/spec/containers/1/env")
 	if len(envOps) != 1 {
@@ -306,7 +309,7 @@ func TestBuildJSONPatch_AnnotationNamesInitContainer(t *testing.T) {
 	}
 	ops := decodePatch(t, patch)
 
-	// Init fraction target gets preload only; no metrics volumes/env in v1.
+	// Init fraction target gets the library mounts only; no metrics volumes/env in v1.
 	volOps := opsForPath(ops, "/spec/volumes")
 	if len(volOps) != 1 {
 		t.Fatalf("expected 1 volume op, got %d", len(volOps))
@@ -315,8 +318,8 @@ func TestBuildJSONPatch_AnnotationNamesInitContainer(t *testing.T) {
 	if err := json.Unmarshal(volOps[0].Value, &vols); err != nil {
 		t.Fatalf("failed to decode volumes value: %v", err)
 	}
-	if len(vols) != 2 || vols[0].Name != volumeName || vols[1].Name != volumeNamePreload {
-		t.Errorf("init fraction target: expected only vgpu and preload volumes, got %+v", vols)
+	if len(vols) != 2 || vols[0].Name != volumeName || vols[1].Name != volumeNameLib {
+		t.Errorf("init fraction target: expected only vgpu and lib volumes, got %+v", vols)
 	}
 
 	initOps := opsForPath(ops, "/spec/initContainers/0/volumeMounts")
@@ -328,7 +331,7 @@ func TestBuildJSONPatch_AnnotationNamesInitContainer(t *testing.T) {
 		t.Fatalf("failed to decode mounts value: %v", err)
 	}
 	if len(mounts) != 2 {
-		t.Errorf("named init container: expected 2 preload mounts, got %d", len(mounts))
+		t.Errorf("named init container: expected 2 library mounts, got %d", len(mounts))
 	}
 	if envOps := opsForPath(ops, "/spec/initContainers/0/env"); len(envOps) != 0 {
 		t.Errorf("init container: expected 0 metrics env ops, got %d", len(envOps))
@@ -357,8 +360,8 @@ func TestBuildJSONPatch_AnnotationNamesUnknownContainer(t *testing.T) {
 }
 
 // A pod must not bring its own volume or mount under an injected name: its
-// volume would replace the host directory the preload reads, and a mount of an
-// injected volume elsewhere would give that container the host directory,
+// volume would replace the host directory the library is read from, and a mount
+// of an injected volume elsewhere would give that container the host directory,
 // writable, because mount validation runs after mutation.
 func TestBuildJSONPatch_RejectsReservedNames(t *testing.T) {
 	annotations := map[string]string{gpuFractionKey: "0.5"}
@@ -371,9 +374,9 @@ func TestBuildJSONPatch_RejectsReservedNames(t *testing.T) {
 			p.Spec.Volumes = []corev1.Volume{{Name: volumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 			return p
 		}()},
-		{"own volume under the preload name", func() *corev1.Pod {
+		{"own volume under the lib name", func() *corev1.Pod {
 			p := makePod(annotations, []corev1.Container{{Name: "main"}}, nil)
-			p.Spec.Volumes = []corev1.Volume{{Name: volumeNamePreload, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+			p.Spec.Volumes = []corev1.Volume{{Name: volumeNameLib, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 			return p
 		}()},
 		{"own volume under the containers name", func() *corev1.Pod {
@@ -417,7 +420,7 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 			},
 			VolumeMounts: []corev1.VolumeMount{
 				{Name: volumeName, MountPath: testMountPath, ReadOnly: true},
-				{Name: volumeNamePreload, MountPath: "/etc/ld.so.preload", ReadOnly: true},
+				{Name: volumeNameLib, MountPath: testMountPath + "/libvgpu.so", ReadOnly: true},
 				{Name: volumeNameContainers, MountPath: testMountPath + "/containers", SubPathExpr: "$(POD_UID)_$(CONTAINER_NAME)"},
 			},
 		}},
@@ -425,7 +428,7 @@ func TestBuildJSONPatch_MountsAlreadyPresent(t *testing.T) {
 	)
 	pod.Spec.Volumes = []corev1.Volume{
 		hostPathVolume(volumeName, testMountPath, corev1.HostPathDirectoryOrCreate),
-		hostPathVolume(volumeNamePreload, testMountPath+"/ld.so.preload", corev1.HostPathFile),
+		hostPathVolume(volumeNameLib, testMountPath+"/libvgpu.so", corev1.HostPathFile),
 		hostPathVolume(volumeNameContainers, testMountPath+"/containers", corev1.HostPathDirectoryOrCreate),
 	}
 
@@ -517,7 +520,7 @@ func TestBuildJSONPatch_PartialMountsPresent(t *testing.T) {
 	)
 	pod.Spec.Volumes = []corev1.Volume{
 		hostPathVolume(volumeName, testMountPath, corev1.HostPathDirectoryOrCreate),
-		hostPathVolume(volumeNamePreload, testMountPath+"/ld.so.preload", corev1.HostPathFile),
+		hostPathVolume(volumeNameLib, testMountPath+"/libvgpu.so", corev1.HostPathFile),
 		hostPathVolume(volumeNameContainers, testMountPath+"/containers", corev1.HostPathDirectoryOrCreate),
 	}
 
@@ -529,14 +532,14 @@ func TestBuildJSONPatch_PartialMountsPresent(t *testing.T) {
 
 	mountOps := opsForPath(ops, "/spec/containers/0/volumeMounts/-")
 	if len(mountOps) != 2 {
-		t.Fatalf("expected 2 mount ops (preload + containers), got %d", len(mountOps))
+		t.Fatalf("expected 2 mount ops (lib + containers), got %d", len(mountOps))
 	}
 	var mount corev1.VolumeMount
 	if err := json.Unmarshal(mountOps[0].Value, &mount); err != nil {
 		t.Fatalf("failed to decode mount value: %v", err)
 	}
-	if mount.MountPath != "/etc/ld.so.preload" || mount.Name != volumeNamePreload {
-		t.Errorf("expected preload mount first, got %+v", mount)
+	if mount.MountPath != testMountPath+"/libvgpu.so" || mount.Name != volumeNameLib {
+		t.Errorf("expected lib mount first, got %+v", mount)
 	}
 }
 
@@ -593,9 +596,9 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 		t.Errorf("volume hostPath type = %v, want DirectoryOrCreate", vol.HostPath.Type)
 	}
 	// Only type File makes kubelet wait for libsync.
-	if p := vols[1]; p.Name != volumeNamePreload || p.HostPath == nil || p.HostPath.Path != testMountPath+"/ld.so.preload" ||
+	if p := vols[1]; p.Name != volumeNameLib || p.HostPath == nil || p.HostPath.Path != testMountPath+"/libvgpu.so" ||
 		p.HostPath.Type == nil || *p.HostPath.Type != corev1.HostPathFile {
-		t.Errorf("preload volume = %+v, want hostPath type File", p)
+		t.Errorf("lib volume = %+v, want hostPath type File", p)
 	}
 	if vols[2].Name != volumeNameContainers || vols[2].HostPath == nil || vols[2].HostPath.Path != testMountPath+"/containers" {
 		t.Errorf("containers volume = %+v", vols[2])
@@ -612,12 +615,12 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	if len(mounts) != 3 {
 		t.Fatalf("expected 3 mounts in combined op, got %d", len(mounts))
 	}
-	dir, preload, containers := mounts[0], mounts[1], mounts[2]
+	dir, lib, containers := mounts[0], mounts[1], mounts[2]
 	if dir.MountPath != testMountPath || !dir.ReadOnly {
 		t.Errorf("dir mount = %+v, want mountPath %q readOnly=true", dir, testMountPath)
 	}
-	if preload.Name != volumeNamePreload || preload.MountPath != "/etc/ld.so.preload" || preload.SubPath != "" || !preload.ReadOnly {
-		t.Errorf("preload mount = %+v, want /etc/ld.so.preload without subPath, readOnly=true", preload)
+	if lib.Name != volumeNameLib || lib.MountPath != testMountPath+"/libvgpu.so" || lib.SubPath != "" || !lib.ReadOnly {
+		t.Errorf("lib mount = %+v, want %s/libvgpu.so without subPath, readOnly=true", lib, testMountPath)
 	}
 	if containers.MountPath != testMountPath+"/containers" || containers.SubPathExpr != "$(POD_UID)_$(CONTAINER_NAME)" || containers.ReadOnly {
 		t.Errorf("containers mount = %+v, want only the container's own directory", containers)
@@ -645,6 +648,45 @@ func TestBuildJSONPatch_MountValues(t *testing.T) {
 	}
 	if envs[3].Name != envSharedCache || envs[3].Value != testCacheFile {
 		t.Errorf("CUDA_DEVICE_MEMORY_SHARED_CACHE env = %+v", envs[3])
+	}
+
+	patched := applyPatch(t, pod, patch)
+	for _, m := range patched.Spec.Containers[0].VolumeMounts {
+		if m.MountPath == "/etc/ld.so.preload" {
+			t.Errorf("patched pod still mounts /etc/ld.so.preload: %+v", m)
+		}
+	}
+	if strings.Contains(string(patch), "ld.so.preload") {
+		t.Errorf("patch must not mention ld.so.preload: %s", patch)
+	}
+}
+
+func TestBuildJSONPatch_DoesNotInjectLdSoPreload(t *testing.T) {
+	pod := makePod(
+		map[string]string{gpuFractionKey: "0.5"},
+		[]corev1.Container{{Name: "main"}},
+		nil,
+	)
+	patch, err := buildJSONPatch(pod, testMountPath)
+	if err != nil {
+		t.Fatalf("buildJSONPatch() error = %v", err)
+	}
+	if patch == nil {
+		t.Fatal("expected patch for gpu-fraction annotated pod, got nil")
+	}
+	if strings.Contains(string(patch), "ld.so.preload") || strings.Contains(string(patch), "kai-resource-isolator-preload") {
+		t.Fatalf("patch still injects ld.so.preload: %s", patch)
+	}
+	got := applyPatch(t, pod, patch)
+	for _, v := range got.Spec.Volumes {
+		if v.HostPath != nil && strings.Contains(v.HostPath.Path, "ld.so.preload") {
+			t.Errorf("volume %s still points at ld.so.preload: %+v", v.Name, v.HostPath)
+		}
+	}
+	for _, m := range got.Spec.Containers[0].VolumeMounts {
+		if m.MountPath == "/etc/ld.so.preload" {
+			t.Errorf("container still mounts /etc/ld.so.preload: %+v", m)
+		}
 	}
 }
 
@@ -706,7 +748,7 @@ func TestHandleMutate_EphemeralContainers(t *testing.T) {
 		allowed bool
 	}{
 		"library dir": {volumeName, false},
-		"preload":     {volumeNamePreload, false},
+		"library":     {volumeNameLib, false},
 		"caches":      {volumeNameContainers, false},
 		"own volume":  {"data", true},
 	} {
