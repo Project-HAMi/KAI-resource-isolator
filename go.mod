@@ -3,7 +3,7 @@ module github.com/Project-HAMi/kai-resource-isolator
 go 1.26.12
 
 require (
-	github.com/NVIDIA/go-nvml v0.13.5-0
+	github.com/NVIDIA/go-nvml v0.13.5-1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	gopkg.in/evanphx/json-patch.v4 v4.13.0
